@@ -112,3 +112,11 @@ To contribute, read [`CONTRIBUTING.md`](CONTRIBUTING.md) and the
 
 [MIT](LICENSE). Third-party components keep their own licenses, listed in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); Qt for Python (PySide6) is used under the LGPLv3.
+
+### The name and logo
+
+The MIT license covers Morphwheel's code and files, but it doesn't give anyone the right to use
+the Morphwheel name or logo as the name or logo of their own product. You're welcome to fork
+Morphwheel and publish your version: please give it a different name and icon, so nobody mistakes
+it for the official project. Saying that your project is based on Morphwheel, or works with it,
+is fine.
