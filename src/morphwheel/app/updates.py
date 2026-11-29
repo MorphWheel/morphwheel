@@ -33,7 +33,7 @@ log = logging.getLogger(__name__)
 
 # The maintainer's public key (ECDSA P-256, X || Y), from ``tools/release.py keygen``. Each
 # release's SHA256SUMS.txt.sig must verify against it, or nothing is installed.
-UPDATE_PUBLIC_KEY = ""
+UPDATE_PUBLIC_KEY = "43b1e46708d5f4c124951c193f38ddd44b406eca9f0be40c123bd573e83a4340a745fea0b39bda89fc20699317bc1ddf66b12c872840f2c03296f29100bfdeb1"  # noqa: E501 (one line: tools/release.py reads it)
 
 FIRST_CHECK_MS = 2 * 60 * 1000
 CHECK_EVERY_MS = 24 * 60 * 60 * 1000
