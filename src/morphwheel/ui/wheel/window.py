@@ -48,6 +48,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QPoint, QPointF, Qt, Signal
 from PySide6.QtGui import (
+    QCloseEvent,
     QCursor,
     QDragEnterEvent,
     QDragLeaveEvent,
@@ -103,6 +104,7 @@ class WheelWindow(QWidget):
     gave_up = Signal()
     hidden = Signal()  # after every hide, including the end of a fade (C3)
     engine_missing = Signal()  # a plan refused for the missing HEIC engine (A6); the app dedups
+    close_requested = Signal()  # Windows asked the app to close (RD-47): the app quits
 
     def __init__(
         self,
@@ -276,6 +278,16 @@ class WheelWindow(QWidget):
             "on" if self._animator.motion.enabled else "off",
             self._theme.scheme.value,
         )
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """The wheel is never closed: nothing of ours closes it, and it has no frame to close it
+        by. A close that arrives is Windows asking the *app* to close (RD-47): ``taskkill``, Task
+        Manager's *End task* and installers post ``WM_CLOSE`` to the process's hidden tool
+        windows, the wheel among them (traced 2026-11-29; the tray's window gets none). Qt would
+        close and destroy the wheel and leave the app running without it. So the window stays,
+        and the app is asked to quit cleanly."""
+        event.ignore()
+        self.close_requested.emit()
 
     def hideEvent(self, event: QHideEvent) -> None:
         super().hideEvent(event)

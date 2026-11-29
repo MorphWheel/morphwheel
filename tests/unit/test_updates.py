@@ -282,3 +282,17 @@ def test_a_server_that_drips_bytes_runs_out_of_time(monkeypatch: pytest.MonkeyPa
 
     with pytest.raises(UpdateError, match="took too long"):
         updates._read_capped(Drip(), 10_000, deadline=updates.DEADLINE_S)
+
+
+def test_an_older_or_equal_release_without_a_signature_is_up_to_date(
+    keys: tuple[bytes, bytes],
+) -> None:
+    """v0.1.0 has no SHA256SUMS.txt.sig: checked from v0.1.0 (or newer), that is "up to date",
+    never "couldn't check" (seen 2026-11-29 on the installed build). A newer release without
+    the signature is still refused."""
+    server = Server(keys, tag="v0.1.0")
+    server.release["assets"] = server.release["assets"][:2]  # no .sig, like the real v0.1.0
+    assert updates.check(server.fetch, Version(0, 1, 0)) is None
+    assert updates.check(server.fetch, Version(0, 2, 0)) is None
+    with pytest.raises(UpdateError, match="not attached"):
+        updates.check(server.fetch, Version(0, 0, 9))

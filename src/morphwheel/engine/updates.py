@@ -43,6 +43,7 @@ from morphwheel.core.versions import (
     installer_digest,
     offered,
     parse_release,
+    parse_version,
 )
 
 log = logging.getLogger(__name__)
@@ -119,6 +120,13 @@ def check(fetch: Fetch, current: Version, skipped: str = "") -> Release | None:
         data = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as e:
         raise UpdateError(f"the release answer isn't JSON: {e}", kind="release") from e
+    # A latest release that isn't newer is "up to date", whatever its assets: v0.1.0 predates the
+    # signed list, and a check against it must not read as a failure.
+    tag = data.get("tag_name") if isinstance(data, dict) else None
+    latest = parse_version(tag) if isinstance(tag, str) else None
+    if latest is not None and latest <= current:
+        log.info("update check: %s is the latest; running %s", latest, current)
+        return None
     release = parse_release(data, REPOSITORY)
     if isinstance(release, ReleaseProblem):
         raise UpdateError(f"the latest release isn't usable: {release.reason}", kind="release")

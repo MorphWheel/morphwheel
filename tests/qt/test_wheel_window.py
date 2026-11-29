@@ -699,3 +699,23 @@ def test_a_live_accent_change_reaches_a_wheel_that_is_up(
         QGuiApplication.styleHints(), QEvent(QEvent.Type.ApplicationPaletteChange)
     )
     qtbot.waitUntil(lambda: window.theme is new, timeout=1000)
+
+
+def test_a_close_request_keeps_the_wheel_and_asks_the_app_to_quit(
+    window: WheelWindow, qtbot: Any
+) -> None:
+    """RD-47: Windows' polite close (taskkill, End task) reaches the hidden wheel as WM_CLOSE;
+    Qt would close and destroy it and leave the app running without a wheel."""
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtGui import QCloseEvent
+
+    asked: list[int] = []
+    window.close_requested.connect(lambda: asked.append(1))
+    hwnd = int(window.winId())
+    event = QCloseEvent()
+    QCoreApplication.sendEvent(window, event)
+    assert not event.isAccepted()  # the window stays
+    assert asked == [1]
+    assert window.close() is False  # the same through QWidget.close
+    assert asked == [1, 1]
+    assert int(window.winId()) == hwnd  # not destroyed and rebuilt

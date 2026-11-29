@@ -1023,3 +1023,14 @@ def test_the_plugins_page_and_the_trust_prompt_drive_the_registry(
     install_fixture(app_paths_tmp, "crash")
     window.rescan.click()
     assert window.plugin_rows() == (("test.crash", False),)
+
+
+def test_windows_asking_to_close_quits_the_app(
+    app: Application, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RD-47: a close request on the wheel ends in the tray's Quit path."""
+    quits: list[int] = []
+    monkeypatch.setattr(app.qapp, "quit", lambda: quits.append(1))
+    app.window.close()
+    assert quits == [1]
+    assert not app.window.isVisible()

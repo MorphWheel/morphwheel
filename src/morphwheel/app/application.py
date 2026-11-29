@@ -365,6 +365,7 @@ class Application:
         if self._instance is not None:
             self._instance.settings_requested.connect(self.show_settings)
         self.window.engine_missing.connect(self._offer_heic)
+        self.window.close_requested.connect(self._on_close_requested)  # RD-47
         self.consent = HeicConsent()
         self.consent.confirmed.connect(self._install_heic)
         self.trust = PluginTrustPrompt()  # phase-3 §6.5: before a plugin is enabled
@@ -629,6 +630,14 @@ class Application:
     def _on_log_folder_requested(self) -> None:
         if not shell.open_folder(self.paths.logs_dir):
             log.warning("couldn't open the log folder %s", self.paths.logs_dir)
+
+    # ----------------------------------------------------------------- closing (RD-47)
+    def _on_close_requested(self) -> None:
+        """Windows asked the app to close (``taskkill``, *End task*, an installer): quit through
+        the same path as the tray's *Quit*, so ``stop`` saves, ends the workers and lets go of
+        the mutex."""
+        log.info("Windows asked Morphwheel to close; quitting")
+        self.qapp.quit()
 
     # ----------------------------------------------------------------- updates (RD-43, RD-45)
     @property
