@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 import threading
 from collections.abc import Callable, Iterable, Sequence
@@ -41,25 +42,29 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
-from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QGuiApplication, QScreen
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QScreen
 from PySide6.QtWidgets import QApplication
 
 from morphwheel import __version__, i18n
 from morphwheel.app import collector
 from morphwheel.app.controller import Controller
+from morphwheel.app.updates import Updater
 from morphwheel.core.catalog import Catalog, Target
 from morphwheel.core.formats import FormatId
 from morphwheel.core.jobs import DropRequest, JobResult
+from morphwheel.core.versions import Release
 from morphwheel.engine import engines
 from morphwheel.engine.dispatcher import JobDispatcher
 from morphwheel.engine.undo import UndoRegistry
+from morphwheel.engine.updates import UpdateError, VerifiedInstaller
 from morphwheel.engine.worker_pool import (
     DEFAULT_SIZE,
     DEFAULT_TASK_TIMEOUT_S,
     WorkerPool,
     default_worker_executable,
 )
+from morphwheel.i18n import translate
 from morphwheel.logs import setup_logging
 from morphwheel.platform import autostart, shell, system
 from morphwheel.platform.modifier_poller import ModifierPoller
@@ -70,6 +75,7 @@ from morphwheel.plugins.registry import Registry, build_registry
 from morphwheel.settings.model import PluginPrefs, Settings
 from morphwheel.settings.paths import AppPaths, app_paths
 from morphwheel.settings.store import SettingsStore
+from morphwheel.ui import symbols
 from morphwheel.ui.dialogs import DetailsWindow, ElevatedChoice, HeicConsent, PluginTrustPrompt
 from morphwheel.ui.dialogs import ask_elevated as ask_elevated_dialog
 from morphwheel.ui.dialogs import explain_failed_restart as explain_failed_restart_dialog
@@ -89,6 +95,11 @@ from morphwheel.ui.toasts.model import (
     heic_working_toast,
     toast_for,
     undo_toast,
+    up_to_date_toast,
+    update_available_toast,
+    update_failed_toast,
+    update_ready_toast,
+    update_working_toast,
     working_toast,
 )
 from morphwheel.ui.tray import TrayIcon
@@ -106,6 +117,38 @@ HEIC_TOAST_KEY = "engine:heic"
 
 
 RETIRE_JOIN_S = 1.0  # the thread has emitted ``done`` and is returning: microseconds in practice
+
+
+UPDATE_TOAST_KEY = "update"
+# The app's own update (RD-45): Setup shows its progress, asks nothing, waits for this process to
+# quit (/update=1, ``morphwheel.iss``) and starts the new version.
+INSTALLER_ARGS = ("/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCANCEL", "/update=1")
+INSTALL_QUIET_MS = 4000  # idle this long (no drag, no job) before quitting to install
+DETACHED_PROCESS = 0x00000008
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+
+
+def launch_installer(path: Path) -> bool:
+    """Start the verified installer on its own, so it outlives this process: detached, in its
+    own group, and out of a job object when the job allows (else in it: Explorer starts the app
+    in none). ``False`` if Windows wouldn't start it."""
+    import subprocess
+
+    # Setup waits for this process itself to end, not only for its mutex (released early in
+    # ``stop``), and starts this exe again if the install doesn't finish (``morphwheel.iss``).
+    args = [str(path), *INSTALLER_ARGS, f"/waitpid={os.getpid()}"]
+    if getattr(sys, "frozen", False):
+        args.append(f"/oldexe={sys.executable}")
+    flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    for extra in (CREATE_BREAKAWAY_FROM_JOB, 0):
+        try:
+            subprocess.Popen(args, creationflags=flags | extra)
+        except OSError as e:
+            log.warning("update: the installer didn't start (flags %#x): %s", flags | extra, e)
+            continue
+        return True
+    return False
 
 
 class _EngineJob(QObject):
@@ -235,6 +278,8 @@ class Application:
         task_timeout_s: float = DEFAULT_TASK_TIMEOUT_S,
         engine_fetch: engines.Fetch | None = None,
         instance: SingleInstance | None = None,
+        updater: Updater | None = None,
+        installer_launcher: Callable[[Path], bool] = launch_installer,
     ) -> None:
         """``instance`` is the guard ``run`` acquired (``None``: no pipe, no release: tests and
         the maintenance modes). The Run key is read and written through ``platform.autostart``
@@ -332,6 +377,28 @@ class Application:
         self.tray.about_requested.connect(self._on_about_requested)
         self.tray.quit_requested.connect(self.qapp.quit)
         self.tray.alert_clicked.connect(self._on_details)
+        # Updates (RD-43, RD-45): a daily check, the toast and the tray item, one click to update.
+        self.updater = updater or Updater(self.paths.data_dir / "updates")
+        self.updater.available.connect(self._on_update_available)
+        self.updater.up_to_date.connect(self._on_up_to_date)
+        self.updater.check_failed.connect(self._on_update_check_failed)
+        self.updater.downloaded.connect(self._on_update_downloaded)
+        self.updater.download_failed.connect(self._on_update_failed)
+        self._launch_installer = installer_launcher
+        self._manual_check = False  # the last check was the user's: say what it found
+        self._update_wanted = False  # Update was clicked mid-drag or mid-job: start it after
+        self._installer: VerifiedInstaller | None = None  # verified, waiting for quiet
+        self._install_timer = QTimer(self.qapp)  # the quiet moment before quitting to install
+        self._install_timer.setSingleShot(True)
+        self._install_timer.setInterval(INSTALL_QUIET_MS)
+        self._install_timer.timeout.connect(self._install_when_idle)
+        self.toasts.update_clicked.connect(self.start_update)
+        self.toasts.release_notes_clicked.connect(self._open_release_notes)
+        self.toasts.skip_version_clicked.connect(self._skip_version)
+        self.tray.update_requested.connect(self.start_update)
+        # Deferred: a drop hides the wheel before the drop is submitted (the controller), and
+        # with animations off the hide is synchronous, so the job isn't counted yet here.
+        self.window.hidden.connect(self._continue_update_later)
         self.settings_store.changed.connect(self._apply_settings)
         self._apply_settings(settings, at_start=True)
         self.dispatcher.job_started.connect(self._on_job_started)
@@ -365,11 +432,14 @@ class Application:
         self.pool.start()  # warm the workers while the user is still reaching for a file
         self.controller.start()
         self.tray.show()
+        self.updater.start()  # the first daily check, a little after the start
         if self._instance is not None:
             self._instance.listen()  # later starts knock here to open the settings
         self._schedule_onboarding()
 
     def stop(self) -> None:
+        self.updater.stop()  # a check in flight finishes quietly
+        self._install_timer.stop()
         if self._instance is not None:
             self._instance.release()
         if self._engine_job is not None:
@@ -410,6 +480,8 @@ class Application:
         self.window.apply_size(settings.wheel_size)  # U4: waits for the hide if the wheel shows
         self.tray.set_paused(settings.paused)
         self.tray.set_trigger_key(settings.trigger_key)
+        self.updater.enabled = settings.updates.check
+        self.updater.skipped = settings.updates.skipped
         # At start the registry was adopted, so only an "on" needs a write (the path is
         # refreshed); an "off" at start would turn Task Manager's Disable into a delete.
         write = settings.start_with_windows or not at_start
@@ -519,6 +591,7 @@ class Application:
         if model.kind is ToastKind.CRITICAL:  # the alert outlives the toast (RD-18): same text
             details = next(a for a in model.actions if a.kind is ActionKind.DETAILS)
             self.tray.add_alert(str(details.payload))
+        self._continue_update()  # an update waiting for this job
 
     # ----------------------------------------------------------------- the tray menu
     def _on_pause_toggled(self, paused: bool) -> None:
@@ -542,6 +615,9 @@ class Application:
             self.settings_window.plugin_enable_requested.connect(self._ask_enable_plugin)
             self.settings_window.plugins_folder_requested.connect(self._open_plugins_folder)
             self.settings_window.rescan_requested.connect(self.rescan_plugins)
+            self.settings_window.check_updates_requested.connect(self.check_for_updates)
+            if self.updater.release is not None:
+                self._update_status(self._available_text(self.updater.release))
             self._push_plugins()
         if page is not None:
             self.settings_window.select_page(page)
@@ -553,6 +629,118 @@ class Application:
     def _on_log_folder_requested(self) -> None:
         if not shell.open_folder(self.paths.logs_dir):
             log.warning("couldn't open the log folder %s", self.paths.logs_dir)
+
+    # ----------------------------------------------------------------- updates (RD-43, RD-45)
+    @property
+    def _idle(self) -> bool:
+        """Nothing a quit would cut short or hide: no drag, no conversion, no HEIC install, and
+        no unread alert (a source that changed: the alert lives in memory only)."""
+        return (
+            not self.window.isVisible()
+            and self.dispatcher.active_jobs == 0
+            and self._engine_job is None
+            and not self.tray.alerts
+        )
+
+    def check_for_updates(self) -> None:
+        """Settings' *Check for updates*: now, whether or not the daily check is on."""
+        if self.updater.check(manual=True):
+            self._manual_check = True
+            self._update_status(translate("Updates", "Checking…"), busy=True)
+        elif not self.updater.busy:
+            self._update_status(
+                translate("Updates", "This copy of Morphwheel can't update itself.")
+            )
+
+    def _update_status(self, text: str, *, busy: bool = False) -> None:
+        if self.settings_window is not None:
+            self.settings_window.set_update_status(text, busy=busy)
+
+    @staticmethod
+    def _available_text(release: Release) -> str:
+        return translate("Updates", "Version %1 is available.").replace("%1", str(release.version))
+
+    def _on_update_available(self, release: Release) -> None:
+        self._manual_check = False
+        version = str(release.version)
+        self.tray.set_update(version)
+        self._update_status(self._available_text(release))
+        self.toasts.show(update_available_toast(version, release.page_url), key=UPDATE_TOAST_KEY)
+
+    def _on_up_to_date(self) -> None:
+        self._update_status(translate("Updates", "You have the latest version."))
+        if self._manual_check:
+            self.toasts.show(up_to_date_toast(__version__), key=UPDATE_TOAST_KEY)
+        self._manual_check = False
+
+    def _on_update_check_failed(self, error: UpdateError) -> None:
+        self._update_status(translate("Updates", "Couldn't check for updates."))
+        if self._manual_check:
+            self.toasts.show(update_failed_toast(error.kind), key=UPDATE_TOAST_KEY)
+        self._manual_check = False
+
+    def start_update(self) -> None:
+        """The toast's or the tray's *Update*: download, verify, install. Never mid-drag or
+        mid-job (a quit then would cut a conversion short): it waits for both to end."""
+        release = self.updater.release
+        if release is None or self.updater.busy or self._installer is not None:
+            return
+        if not self._idle:
+            self._update_wanted = True
+            log.info("update: waiting for the drag or the conversion to end")
+            return
+        self._update_wanted = False
+        if self.updater.download(release):
+            self._update_status(translate("Updates", "Downloading…"), busy=True)
+            self.toasts.show(update_working_toast(str(release.version)), key=UPDATE_TOAST_KEY)
+
+    def _continue_update_later(self) -> None:
+        QTimer.singleShot(0, self._continue_update)
+
+    def _continue_update(self) -> None:
+        """After a drag, a job, the HEIC install or an alert: the step that was waiting."""
+        if self._update_wanted and self._idle:
+            self.start_update()
+        elif self._installer is not None and self._idle and not self._install_timer.isActive():
+            self._install_timer.start()  # a quiet moment first: the last toast can be read
+
+    def _on_update_downloaded(self, installer: VerifiedInstaller) -> None:
+        self._installer = installer
+        version = installer.path.name.removeprefix("morphwheel-").removesuffix("-setup.exe")
+        self.toasts.show(update_ready_toast(version), key=UPDATE_TOAST_KEY)
+        self._continue_update()
+
+    def _install_when_idle(self) -> None:
+        """The quiet moment is over: install now, unless something started meanwhile (then the
+        next drag's or job's end comes back here)."""
+        installer = self._installer
+        if installer is None or not self._idle:
+            return
+        self._installer = None
+        if not installer.still_intact():  # it waited in a folder the user owns: hash it again
+            self._on_update_failed(UpdateError("the installer changed on disk", kind="integrity"))
+            return
+        if not self._launch_installer(installer.path):
+            self._on_update_failed(UpdateError("the installer didn't start", kind="write"))
+            return
+        log.info("update: %s started; quitting so it can replace this version", installer.path)
+        self.toasts.dismiss(UPDATE_TOAST_KEY)
+        self.qapp.quit()  # exec returns and stop() runs; Setup waits for this process to end
+
+    def _on_update_failed(self, error: UpdateError) -> None:
+        log.warning("update failed (%s): %s", error.kind, error)
+        self._update_status(translate("Updates", "The update didn't install."))
+        self.toasts.show(update_failed_toast(error.kind), key=UPDATE_TOAST_KEY)
+
+    def _open_release_notes(self, url: str) -> None:
+        if url.startswith(REPOSITORY_URL.rstrip("/") + "/releases/"):  # ours only (core.versions)
+            QDesktopServices.openUrl(QUrl(url))
+
+    def _skip_version(self, version: str) -> None:
+        settings = self.settings_store.settings
+        self.settings_store.update(updates=replace(settings.updates, skipped=version))
+        self.tray.set_update(None)
+        self._update_status(translate("Updates", "Version %1 is skipped.").replace("%1", version))
 
     # ----------------------------------------------------------------- the first run
     def _schedule_onboarding(self) -> None:
@@ -617,6 +805,7 @@ class Application:
         if job is not None:
             job.retire(wait=True)
         del job  # the last reference, here on the main thread (RD-38)
+        self._continue_update()  # an update waiting for this install
         if isinstance(result, Path):
             self._refresh_catalog()
             self.toasts.show(heic_installed_toast(), key=HEIC_TOAST_KEY)
@@ -667,12 +856,15 @@ class Application:
         if self._details is None:
             self._details = DetailsWindow()
         self._details.show_text(text)
+        self._continue_update()  # a tray alert read and cleared: an update may go on
 
     # ----------------------------------------------------------------- maintenance commands
-    def worker_check(self, glyphs: GlyphSet | None = None) -> int:
+    def worker_check(
+        self, glyphs: GlyphSet | None = None, symbols_dir: Path = symbols.SYMBOLS_DIR
+    ) -> int:
         """A5a: start the pool, report each worker, exit non-zero if any loaded Qt. The frozen
-        build's smoke test, so it also loads the wheel's icons, which need Qt's SVG plugin and the
-        bundled files, and fails if one doesn't load (RD-36)."""
+        build's smoke test, so it also loads the wheel's icons and the windows' icons, which need
+        Qt's SVG plugin and the bundled files, and fails if one doesn't load (RD-36, RD-44)."""
         self.pool.start()
         try:
             infos = self.pool.wait_ready()
@@ -690,11 +882,17 @@ class Application:
         icons = "OK" if not broken else "FAILED (" + ", ".join(broken) + ")"
         log.info("wheel icons: %s", icons)
         print(f"wheel icons: {icons}")
+        missing = symbols.failures(symbols_dir)
+        window_icons = "OK" if not missing else "FAILED (" + ", ".join(missing) + ")"
+        log.info("window icons: %s", window_icons)
+        print(f"window icons: {window_icons}")
         verdict = "OK" if ok else f"FAILED ({len(infos)} of {self.pool.size} ready)"
         if ok and broken:
             verdict = "FAILED (wheel icons)"
+        elif ok and missing:
+            verdict = "FAILED (window icons)"
         print(f"worker check: {verdict}")
-        return EXIT_OK if ok and not broken else EXIT_FAILED
+        return EXIT_OK if ok and not broken and not missing else EXIT_FAILED
 
 
 def install_heic(paths: AppPaths) -> int:

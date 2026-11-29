@@ -1,17 +1,32 @@
 # Privacy
 
 Morphwheel runs on your computer and keeps your files there. This page says what it stores, what it
-reads, and the one network request it can make. Everything here describes the code as released;
+reads, and the two network requests it can make. Everything here describes the code as released;
 the paths are the app's own (`src/morphwheel/settings/paths.py`).
 
 ## No telemetry, no accounts
 
 Morphwheel collects no usage data, has no account, and contacts no server of its own. There are no
-third-party analytics, crash reporters or update checks.
+third-party analytics or crash reporters.
 
-## Network: one opt-in request
+## Network: the update check
 
-Morphwheel makes no network connection unless you ask for the HEIC engine. When you choose
+Once a day, starting a couple of minutes after Morphwheel starts, it asks GitHub whether a newer
+version is out: one HTTPS request to `api.github.com` for the project's latest release. The request
+carries the app's version in the `User-Agent` header (`Morphwheel/0.2.0`, as GitHub requires a
+name) and, like any request, your IP address; nothing about you, your PC or your files. There is no
+account, no identifier and no cookie. The first-run note says so, and **Settings → General →
+Updates** turns it off; *Check for updates* on the About page checks once when you click it.
+
+When you click **Update**, Morphwheel downloads the release's installer and its checksum list from
+GitHub (`github.com` and its file host) into `%LOCALAPPDATA%\Morphwheel\updates\`, installs it only if
+the list carries the maintainer's signature and the installer matches it (see
+[SECURITY.md](SECURITY.md)), then starts the installer and quits so it can replace itself. *Skip
+this version* is remembered in the settings file.
+
+## Network: the opt-in HEIC download
+
+Morphwheel downloads the HEIC engine only when you ask. When you choose
 **Install…** under *HEIC support* in Settings, the app shows this consent text first (the
 command-line switch `morphwheel --install-heic` is itself the request and downloads at once):
 
@@ -27,10 +42,11 @@ any download does. Nothing is uploaded. *Remove* in the same place deletes the e
 
 | What | Where | Notes |
 |---|---|---|
-| Settings | `%APPDATA%\Morphwheel\settings.toml` | the trigger key, wheel size, quality, Compress preset, start with Windows, pause, onboarding done, language, and which plugins are enabled and in what order |
+| Settings | `%APPDATA%\Morphwheel\settings.toml` | the trigger key, wheel size, quality, Compress preset, start with Windows, pause, onboarding done, language, which plugins are enabled and in what order, whether to check for updates and a skipped version |
 | Plugins | `%APPDATA%\Morphwheel\plugins\` | folders you put there |
 | Logs | `%LOCALAPPDATA%\Morphwheel\logs\` | rotating text files; see below |
 | Engines | `%LOCALAPPDATA%\Morphwheel\engines\` | the opt-in HEIC download |
+| Updates | `%LOCALAPPDATA%\Morphwheel\updates\` | the last downloaded installer, replaced by the next |
 | Converted files | beside the source file | or in `Downloads\Morphwheel` when the source folder is not writable |
 | Start with Windows | the registry value `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Morphwheel` | written only when the option is on; removed when it is off or at uninstall |
 

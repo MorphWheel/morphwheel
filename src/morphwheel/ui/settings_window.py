@@ -33,6 +33,12 @@ Rules:
 - This package imports no Win32 (P2): the app opens the window and passes the version and the
   repository link in. Every string goes through ``translate("Settings", …)``; the layout mirrors
   under RTL (D3a); no stylesheet, so High Contrast and the native style are Qt's.
+- **The look is Windows 11's Settings (RD-44, S8-1):** a heading per page, rounded cards of rows
+  (a setting's name and a one-line description, its control on the trailing side), section
+  headings, Fluent icons in the sidebar (``ui/symbols.py``) and the app icon on About. The cards
+  and the quieter description text are painted from the palette and follow a Light/Dark switch;
+  under High Contrast the cards take the system colours with a 2 px outline and the text is full
+  strength. Each page scrolls when the window is shorter than it.
 """
 
 from __future__ import annotations
@@ -41,22 +47,48 @@ import logging
 from dataclasses import replace
 from typing import Literal
 
-from PySide6.QtCore import QCoreApplication, QModelIndex, QSignalBlocker, Qt, QTimer, Signal
-from PySide6.QtGui import QHideEvent, QKeyEvent, QKeySequence, QShowEvent
+from PySide6.QtCore import (
+    QCoreApplication,
+    QEvent,
+    QModelIndex,
+    QRectF,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    QTimer,
+    QUrl,
+    Signal,
+)
+from PySide6.QtGui import (
+    QColor,
+    QDesktopServices,
+    QFont,
+    QGuiApplication,
+    QHideEvent,
+    QKeyEvent,
+    QKeySequence,
+    QPainter,
+    QPaintEvent,
+    QPalette,
+    QPen,
+    QShowEvent,
+)
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
     QButtonGroup,
     QCheckBox,
     QComboBox,
-    QFormLayout,
-    QGroupBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QListWidget,
     QListWidgetItem,
     QPushButton,
     QRadioButton,
+    QScrollArea,
+    QSizePolicy,
     QSlider,
     QSpinBox,
     QStackedWidget,
@@ -79,6 +111,8 @@ from morphwheel.settings.model import (
 )
 from morphwheel.settings.store import SettingsStore
 from morphwheel.ui.dialogs import bring_to_front
+from morphwheel.ui.icon import render_app_icon
+from morphwheel.ui.symbols import SYMBOL_PX, Symbol, symbol_icon
 from morphwheel.ui.text import trigger_key_label
 
 log = logging.getLogger("morphwheel.ui.settings")
@@ -88,8 +122,20 @@ PAGES = ("general", "conversion", "plugins", "about")
 PLUGIN_ID_ROLE = Qt.ItemDataRole.UserRole
 MAX_INPUTS_SHOWN = 3  # a row says "JPG, PNG, WebP… → TIFF", not the whole list
 BROKEN_LIST_HEIGHT = 120  # a few two-line rows; the rest scroll
-MIN_WIDTH = 640
-MIN_HEIGHT = 420
+MIN_WIDTH = 760
+MIN_HEIGHT = 520
+# The look (RD-44): Windows 11's Settings, from the palette (no stylesheet).
+SIDEBAR_WIDTH = 200
+PAGE_MARGIN = 24
+CARD_PADDING = 14
+RADIUS = 6.0
+OUTLINE_ALPHA = 0.09  # a card's outline and its rules: the text colour, faint
+SECONDARY_ALPHA = 0.62  # a description: Windows 11's secondary text (#9E000000 on light)
+HEADING_SCALE = 1.8
+CONTROL_MIN_WIDTH = 180
+WIDE_TITLE_WIDTH = 140  # a slider row's name column, so the sliders line up
+ABOUT_ICON_PX = 56
+PAGE_SYMBOLS = (Symbol.GENERAL, Symbol.CONVERSION, Symbol.PLUGINS, Symbol.ABOUT)  # as ``PAGES``
 
 
 class _SliderRow(QWidget):
@@ -155,12 +201,194 @@ class _SliderRow(QWidget):
 HeicState = Literal["missing", "installing", "installed"]
 
 
+# --------------------------------------------------------------------------- the look (RD-44)
+def _high_contrast() -> bool:
+    """Windows' High Contrast, as Qt reports it. Both wrappers are held for the call: PySide
+    frees the accessibility hints with a dropped style-hints wrapper."""
+    style_hints = QGuiApplication.styleHints()
+    accessibility = style_hints.accessibility()
+    return accessibility.contrastPreference() == Qt.ContrastPreference.HighContrast
+
+
+class _Card(QFrame):
+    """A rounded group of rows, as in Windows 11's Settings. Painted from the palette, never a
+    stylesheet: the card is the palette's ``Base`` on the window's ``Window`` with a faint
+    outline; under High Contrast it is the system's window colour with a solid 2 px outline."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._column = QVBoxLayout(self)
+        self._column.setContentsMargins(CARD_PADDING, CARD_PADDING, CARD_PADDING, CARD_PADDING)
+        self._column.setSpacing(CARD_PADDING)
+        self._rows = 0
+
+    def add_row(self, row: QWidget) -> None:
+        """A setting, with a separating rule above every row but the first."""
+        if self._rows:
+            self._column.addWidget(_Rule())
+        self._column.addWidget(row)
+        self._rows += 1
+
+    def add_widget(self, widget: QWidget, stretch: int = 0) -> None:
+        self._column.addWidget(widget, stretch)
+
+    def add_layout(self, layout: QLayout) -> None:
+        self._column.addLayout(layout)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        palette = self.palette()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if _high_contrast():
+            fill = palette.color(QPalette.ColorRole.Window)
+            pen = QPen(palette.color(QPalette.ColorRole.WindowText), 2)
+        else:
+            fill = palette.color(QPalette.ColorRole.Base)
+            line = QColor(palette.color(QPalette.ColorRole.WindowText))
+            line.setAlphaF(OUTLINE_ALPHA)
+            pen = QPen(line, 1)
+        half = pen.widthF() / 2
+        p.setPen(pen)
+        p.setBrush(fill)
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(half, half, -half, -half), RADIUS, RADIUS)
+        p.end()
+
+
+class _Rule(QFrame):
+    """The thin line between a card's rows."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedHeight(1)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        line = QColor(self.palette().color(QPalette.ColorRole.WindowText))
+        line.setAlphaF(1.0 if _high_contrast() else OUTLINE_ALPHA)
+        p = QPainter(self)
+        p.fillRect(self.rect(), line)
+        p.end()
+
+
+class _SettingRow(QWidget):
+    """A setting's name and a one-line description on the leading side, its control on the
+    trailing side (``wide``: the control takes the rest of the row, for a slider)."""
+
+    def __init__(
+        self,
+        title: str,
+        description: str,
+        control: QWidget,
+        *,
+        wide: bool = False,
+        plain_description: bool = False,
+    ) -> None:
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(24)
+        names = QVBoxLayout()
+        names.setSpacing(2)
+        self.title = QLabel(title)
+        names.addWidget(self.title)
+        self.description = _secondary(description)
+        if plain_description:  # a path: plain text, selectable, read left to right
+            self.description.setTextFormat(Qt.TextFormat.PlainText)
+            self.description.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+            self.description.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.description.setVisible(bool(description))
+        names.addWidget(self.description)
+        if wide:
+            row.addLayout(names, 0)
+            row.addWidget(control, 1)
+            self.title.setMinimumWidth(WIDE_TITLE_WIDTH)
+        else:
+            row.addLayout(names, 1)
+            row.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
+
+
+class _Quiet(QLabel):
+    """Text a step quieter than a setting's name (Windows 11's secondary text, about 62 % of the
+    text colour: readable, unlike the palette's 50 % placeholder). No stylesheet: the colour is
+    taken from the application's palette again by ``tint``, which the window calls on its own
+    palette change (a label with a palette of its own is sent none), so it follows Light and Dark;
+    under High Contrast it is the full text colour."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self.setWordWrap(True)
+        self._tinting = False
+        self.tint()
+
+    def tint(self) -> None:
+        if self._tinting:  # setPalette raises a PaletteChange of its own
+            return
+        self._tinting = True
+        try:
+            color = QColor(QGuiApplication.palette().color(QPalette.ColorRole.WindowText))
+            if not _high_contrast():
+                color.setAlphaF(SECONDARY_ALPHA)
+            palette = QPalette(self.palette())
+            palette.setColor(QPalette.ColorRole.WindowText, color)
+            self.setPalette(palette)
+        finally:
+            self._tinting = False
+
+
+def _secondary(text: str) -> QLabel:
+    return _Quiet(text)
+
+
+def _section(text: str) -> QLabel:
+    """A heading over a group of cards."""
+    label = QLabel(text)
+    font = label.font()
+    font.setWeight(QFont.Weight.DemiBold)
+    label.setFont(font)
+    label.setContentsMargins(2, 8, 0, 0)
+    return label
+
+
+def _page_column(page: QWidget) -> QVBoxLayout:
+    column = QVBoxLayout(page)
+    column.setContentsMargins(0, 0, 0, 0)
+    column.setSpacing(8)
+    return column
+
+
+def _titled(title: str, content: QWidget) -> QWidget:
+    """A page: its heading over its content."""
+    page = QWidget()
+    column = QVBoxLayout(page)
+    column.setContentsMargins(PAGE_MARGIN, PAGE_MARGIN // 2, PAGE_MARGIN, PAGE_MARGIN)
+    column.setSpacing(12)
+    heading = QLabel(title)
+    font = heading.font()
+    font.setPointSizeF(font.pointSizeF() * HEADING_SCALE)
+    font.setWeight(QFont.Weight.DemiBold)
+    heading.setFont(font)
+    column.addWidget(heading)
+    column.addWidget(content, 1)
+    return page
+
+
+def _scrolled(page: QWidget) -> QScrollArea:
+    """A page scrolls when the window is shorter than it; the window's colour shows through."""
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setWidget(page)
+    area.viewport().setBackgroundRole(QPalette.ColorRole.Window)
+    page.setBackgroundRole(QPalette.ColorRole.Window)
+    return area
+
+
 class SettingsWindow(QWidget):
     heic_install_requested = Signal()  # the app asks for consent, then downloads (A6)
     heic_remove_requested = Signal()
     plugin_enable_requested = Signal(str)  # the plugin id; the app shows the trust prompt (§6.5)
     plugins_folder_requested = Signal()
     rescan_requested = Signal()
+    check_updates_requested = Signal()  # About's button (RD-43): the app checks now
 
     def __init__(
         self,
@@ -178,7 +406,11 @@ class SettingsWindow(QWidget):
         self.setMinimumSize(MIN_WIDTH, MIN_HEIGHT)
 
         self.sidebar = QListWidget()
-        self.sidebar.setMaximumWidth(160)
+        self.sidebar.setFixedWidth(SIDEBAR_WIDTH)
+        self.sidebar.setIconSize(QSize(SYMBOL_PX, SYMBOL_PX))
+        self.sidebar.setSpacing(2)
+        self.sidebar.setFrameShape(QFrame.Shape.NoFrame)
+        self.sidebar.viewport().setBackgroundRole(QPalette.ColorRole.Window)  # on the window
         self.pages = QStackedWidget()
         pages = (  # one table: the sidebar, the stack and ``PAGES`` stay in step
             ("general", translate("Settings", "General"), self._build_general()),
@@ -187,9 +419,10 @@ class SettingsWindow(QWidget):
             ("about", translate("Settings", "About"), self._build_about(version, repository_url)),
         )
         assert tuple(name for name, _, _ in pages) == PAGES
-        for _, label, page in pages:
+        for _, label, content in pages:
             self.sidebar.addItem(label)
-            self.pages.addWidget(page)
+            self.pages.addWidget(_scrolled(_titled(label, content)))
+        self._paint_symbols()
         self.sidebar.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.sidebar.setCurrentRow(0)
 
@@ -197,12 +430,17 @@ class SettingsWindow(QWidget):
         self.info_bar.setWordWrap(True)
         self.info_bar.setTextFormat(Qt.TextFormat.PlainText)  # file paths are never markup
         self.info_bar.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.info_bar.setContentsMargins(PAGE_MARGIN, PAGE_MARGIN // 2, PAGE_MARGIN, 0)
         self.info_bar.hide()
 
         right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
         right.addWidget(self.info_bar)
         right.addWidget(self.pages, 1)
         outer = QHBoxLayout(self)
+        outer.setContentsMargins(8, 8, 0, 0)
+        outer.setSpacing(0)
         outer.addWidget(self.sidebar)
         outer.addLayout(right, 1)
 
@@ -214,12 +452,19 @@ class SettingsWindow(QWidget):
     # ----------------------------------------------------------------- pages
     def _build_general(self) -> QWidget:
         page = QWidget()
-        form = QFormLayout(page)
-        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        column = _page_column(page)
+        card = _Card()
         self.trigger_key = QComboBox()
         self.trigger_key.addItems([trigger_key_label(k) for k in TRIGGER_KEYS])  # before connect
         self.trigger_key.activated.connect(self._on_trigger_key)  # user picks only
-        form.addRow(translate("Settings", "Trigger key"), self.trigger_key)
+        self.trigger_key.setMinimumWidth(CONTROL_MIN_WIDTH)
+        card.add_row(
+            _SettingRow(
+                translate("Settings", "Trigger key"),
+                translate("Settings", "Press it while you drag a file to open the wheel."),
+                self.trigger_key,
+            )
+        )
 
         sizes = QWidget()
         sizes_row = QHBoxLayout(sizes)
@@ -234,32 +479,58 @@ class SettingsWindow(QWidget):
             button = QRadioButton(labels[size])
             self.wheel_size.addButton(button, index)
             sizes_row.addWidget(button)
-        sizes_row.addStretch(1)
         self.wheel_size.buttonClicked.connect(self._on_wheel_size)  # one emission, user only
-        form.addRow(translate("Settings", "Wheel size"), sizes)
+        card.add_row(
+            _SettingRow(
+                translate("Settings", "Wheel size"),
+                translate("Settings", "How big the wheel opens around the pointer."),
+                sizes,
+            )
+        )
 
         self.start_with_windows = QCheckBox(
             translate("Settings", "Start Morphwheel when I sign in")
         )
         self.start_with_windows.clicked.connect(self._on_start_with_windows)
-        form.addRow(translate("Settings", "Start with Windows"), self.start_with_windows)
+        card.add_row(
+            _SettingRow(
+                translate("Settings", "Start with Windows"),
+                translate("Settings", "Morphwheel waits in the tray, ready for a drag."),
+                self.start_with_windows,
+            )
+        )
+        self.check_for_updates = QCheckBox(translate("Settings", "Check once a day"))
+        self.check_for_updates.clicked.connect(self._on_check_for_updates)
+        card.add_row(
+            _SettingRow(
+                translate("Settings", "Updates"),
+                translate(
+                    "Settings",
+                    "Morphwheel asks GitHub whether a newer version is out. It sends nothing "
+                    "about you or your files.",
+                ),
+                self.check_for_updates,
+            )
+        )
+        column.addWidget(card)
 
-        tip = QLabel(
+        tip = _secondary(
             translate(
                 "Settings",
                 "Tip: press the trigger key after you start dragging. Pressing Shift before "
                 "clicking selects a range of files in File Explorer.",
             )
         )
-        tip.setWordWrap(True)
-        form.addRow(tip)
+        column.addWidget(tip)
+        column.addStretch(1)
         return page
 
     def _build_conversion(self) -> QWidget:
         page = QWidget()
-        form = QFormLayout(page)
-        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        column = _page_column(page)
         low, high = QUALITY_RANGE
+        column.addWidget(_section(translate("Settings", "Quality")))
+        quality = _Card()
         rows = {}
         for field, label in (
             ("jpeg", translate("Settings", "JPG quality")),
@@ -268,37 +539,64 @@ class SettingsWindow(QWidget):
         ):
             rows[field] = _SliderRow(field, low, high)
             rows[field].committed.connect(self._on_quality)
-            form.addRow(label, rows[field])
+            quality.add_row(_SettingRow(label, "", rows[field], wide=True))
         self.jpeg_quality, self.webp_quality, self.avif_quality = rows.values()
+        column.addWidget(quality)
+        column.addWidget(
+            _secondary(translate("Settings", "Higher keeps more detail and makes larger files."))
+        )
 
-        preset = QGroupBox(translate("Settings", "Compress preset"))
-        preset_form = QFormLayout(preset)
+        column.addWidget(_section(translate("Settings", "Compress")))
+        preset = _Card()
         self.longest_side = QSpinBox()
         self.longest_side.setRange(*LONGEST_SIDE_RANGE)
         self.longest_side.setSuffix(translate("Settings", " px"))
+        self.longest_side.setMinimumWidth(CONTROL_MIN_WIDTH)
         self.longest_side.editingFinished.connect(self._on_longest_side)
-        preset_form.addRow(translate("Settings", "Longest side"), self.longest_side)
+        preset.add_row(
+            _SettingRow(
+                translate("Settings", "Longest side"),
+                translate("Settings", "Larger images are scaled down to fit."),
+                self.longest_side,
+            )
+        )
         self.compress_quality = _SliderRow("quality", low, high)
         self.compress_quality.committed.connect(self._on_compress)
-        preset_form.addRow(translate("Settings", "Quality"), self.compress_quality)
-        form.addRow(preset)
+        preset.add_row(
+            _SettingRow(translate("Settings", "Quality"), "", self.compress_quality, wide=True)
+        )
+        column.addWidget(preset)
 
+        column.addWidget(_section(translate("Settings", "Formats")))
+        formats = _Card()
         heic = QWidget()  # A6: the opt-in engine; the app does the download and tells the state
         heic_row = QHBoxLayout(heic)
         heic_row.setContentsMargins(0, 0, 0, 0)
-        self.heic_status = QLabel()
+        self.heic_status = _secondary("")
         self.heic_button = QPushButton()
         self.heic_button.setAutoDefault(False)
         self.heic_button.clicked.connect(self._on_heic_button)
-        heic_row.addWidget(self.heic_status, 1)
+        heic_row.addWidget(self.heic_status, 0)
+        heic_row.addSpacing(12)
         heic_row.addWidget(self.heic_button, 0)
-        form.addRow(translate("Settings", "HEIC support"), heic)
+        formats.add_row(
+            _SettingRow(
+                translate("Settings", "HEIC support"),
+                translate(
+                    "Settings", "Convert iPhone photos (HEIC and HEIF). A separate download."
+                ),
+                heic,
+            )
+        )
+        column.addWidget(formats)
+        column.addStretch(1)
         self.set_heic_state("missing")
         return page
 
     def _build_plugins(self) -> QWidget:
         page = QWidget()
-        column = QVBoxLayout(page)
+        column = _page_column(page)
+        card = _Card()
         self.plugin_list = QListWidget()  # one row per third-party plugin, in arc order
         self.plugin_list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.plugin_list.setDefaultDropAction(Qt.DropAction.MoveAction)
@@ -306,7 +604,7 @@ class SettingsWindow(QWidget):
         self.plugin_list.itemChanged.connect(self._on_plugin_item_changed)
         self.plugin_list.currentRowChanged.connect(self._update_move_buttons)
         self.plugin_list.model().rowsMoved.connect(self._on_plugin_rows_moved)
-        column.addWidget(self.plugin_list, 1)
+        card.add_widget(self.plugin_list, 1)
         self.plugins_empty = QLabel(
             translate(
                 "Settings",
@@ -315,7 +613,7 @@ class SettingsWindow(QWidget):
             )
         )
         self.plugins_empty.setWordWrap(True)
-        column.addWidget(self.plugins_empty)
+        card.add_widget(self.plugins_empty)
         order_row = QHBoxLayout()
         self.move_up = QPushButton(translate("Settings", "Move up"))
         self.move_up.setAutoDefault(False)
@@ -325,32 +623,30 @@ class SettingsWindow(QWidget):
         self.move_down.setAutoDefault(False)
         self.move_down.setShortcut(QKeySequence("Alt+Down"))
         self.move_down.clicked.connect(self._on_move_down)
-        self.arc_note = QLabel()
-        self.arc_note.setWordWrap(True)
+        self.arc_note = _secondary("")
         order_row.addWidget(self.move_up, 0)
         order_row.addWidget(self.move_down, 0)
         order_row.addWidget(self.arc_note, 1)
-        column.addLayout(order_row)
-        hint = QLabel(
+        card.add_layout(order_row)
+        self.order_hint = _secondary(
             translate(
                 "Settings",
                 "The order of the rows is the order of the More arc: drag a row, or use Move up "
                 "and Move down. A check box enables a plugin.",
             )
         )
-        hint.setWordWrap(True)
-        column.addWidget(hint)
+        card.add_widget(self.order_hint)
         self.broken_label = QLabel(translate("Settings", "Folders that aren't usable plugins:"))
         self.broken_list = QListWidget()  # selectable, so a reason can be read and copied
         self.broken_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.broken_list.setWordWrap(True)
         self.broken_list.setMaximumHeight(BROKEN_LIST_HEIGHT)  # the plugin rows keep the room
-        column.addWidget(self.broken_label)
-        column.addWidget(self.broken_list)
+        card.add_widget(self.broken_label)
+        card.add_widget(self.broken_list)
         self.folder_error = QLabel()  # the plugins folder itself can't be used
         self.folder_error.setWordWrap(True)
         self.folder_error.setTextFormat(Qt.TextFormat.PlainText)
-        column.addWidget(self.folder_error)
+        card.add_widget(self.folder_error)
         buttons = QHBoxLayout()
         self.open_plugins_folder = QPushButton(translate("Settings", "Open plugins folder"))
         self.open_plugins_folder.setAutoDefault(False)
@@ -361,28 +657,51 @@ class SettingsWindow(QWidget):
         buttons.addWidget(self.open_plugins_folder, 0)
         buttons.addWidget(self.rescan, 0)
         buttons.addStretch(1)
-        column.addLayout(buttons)
-        warning = QLabel(
+        card.add_layout(buttons)
+        column.addWidget(card, 1)
+        warning = _secondary(
             translate(
                 "Settings",
                 "Plugins are Python code that runs with your permissions. Only enable plugins "
                 "you trust.",
             )
         )
-        warning.setWordWrap(True)
         column.addWidget(warning)
+        # With rows, the card (and the list inside it) takes the page's spare height. Without
+        # (the list hidden), the card shrinks to its rows and this stretch-0 spacer takes the
+        # height instead, so nothing spreads apart (seen 2026-11-29). ``_show_plugin_rows`` sets
+        # the card's stretch.
+        column.addStretch(0)
+        self._plugins_card = card
+        self._plugins_column = column
         self._show_plugin_rows((), (), None)
         return page
 
     def _build_about(self, version: str, repository_url: str) -> QWidget:
         page = QWidget()
-        column = QVBoxLayout(page)
-        title = QLabel(translate("Settings", "Morphwheel %1").replace("%1", version))
+        column = _page_column(page)
+        card = _Card()
+        head = QHBoxLayout()
+        head.setSpacing(16)
+        logo = QLabel()
+        icon = render_app_icon(ABOUT_ICON_PX * 3)  # drawn from code: sharp up to 300 %
+        icon.setDevicePixelRatio(3.0)
+        logo.setPixmap(icon)
+        logo.setFixedSize(ABOUT_ICON_PX, ABOUT_ICON_PX)
+        head.addWidget(logo, 0, Qt.AlignmentFlag.AlignTop)
+        names = QVBoxLayout()
+        names.setSpacing(2)
+        title = QLabel("Morphwheel")
         font = title.font()
-        font.setPointSize(font.pointSize() + 4)
-        font.setWeight(font.Weight.DemiBold)
+        font.setPointSizeF(font.pointSizeF() * 1.4)
+        font.setWeight(QFont.Weight.DemiBold)
         title.setFont(font)
-        column.addWidget(title)
+        names.addWidget(title)
+        self.version_label = _secondary(translate("Settings", "Version %1").replace("%1", version))
+        names.addWidget(self.version_label)
+        names.addStretch(1)
+        head.addLayout(names, 1)
+        card.add_layout(head)
         blurb = QLabel(
             translate(
                 "Settings",
@@ -391,7 +710,7 @@ class SettingsWindow(QWidget):
             )
         )
         blurb.setWordWrap(True)
-        column.addWidget(blurb)
+        card.add_widget(blurb)
         self.links = QLabel(
             translate(
                 "Settings", '<a href="%1">Project page</a> · <a href="%2">Report a problem</a>'
@@ -401,17 +720,63 @@ class SettingsWindow(QWidget):
         )
         self.links.setTextFormat(Qt.TextFormat.RichText)  # our own text, never a file name
         self.links.setOpenExternalLinks(True)
-        column.addWidget(self.links)
-        folder = QLabel(
-            translate("Settings", "Settings file: %1").replace("%1", str(self._store.path))
+        card.add_widget(self.links)
+        column.addWidget(card)
+
+        column.addWidget(_section(translate("Settings", "Updates")))
+        updates = _Card()
+        self.check_updates_button = QPushButton(translate("Settings", "Check for updates"))
+        self.check_updates_button.setAutoDefault(False)
+        self.check_updates_button.clicked.connect(self.check_updates_requested)
+        self._update_row = _SettingRow(
+            translate("Settings", "Check for updates"),
+            translate("Settings", "See whether a newer version is out."),
+            self.check_updates_button,
         )
-        folder.setTextFormat(Qt.TextFormat.PlainText)
-        folder.setWordWrap(True)
-        folder.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # a path reads LTR under RTL
-        folder.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        column.addWidget(folder)
+        updates.add_row(self._update_row)
+        column.addWidget(updates)
+
+        column.addWidget(_section(translate("Settings", "Your settings")))
+        files = _Card()
+        self.settings_folder_button = QPushButton(translate("Settings", "Open folder"))
+        self.settings_folder_button.setAutoDefault(False)
+        self.settings_folder_button.clicked.connect(self._open_settings_folder)
+        files.add_row(
+            _SettingRow(
+                translate("Settings", "Settings file"),
+                str(self._store.path),
+                self.settings_folder_button,
+                plain_description=True,
+            )
+        )
+        column.addWidget(files)
         column.addStretch(1)
         return page
+
+    def _open_settings_folder(self) -> None:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._store.path.parent)))
+
+    def set_update_status(self, text: str, *, busy: bool = False) -> None:
+        """About's line under *Check for updates*: what the last check found (the app says)."""
+        self._update_row.description.setText(text)
+        self._update_row.description.setVisible(bool(text))
+        self.check_updates_button.setEnabled(not busy)
+
+    def _paint_symbols(self) -> None:
+        """The sidebar's icons in the window's text colour, again after a palette change."""
+        color = self.palette().color(QPalette.ColorRole.WindowText)
+        for row, symbol in enumerate(PAGE_SYMBOLS):
+            item = self.sidebar.item(row)
+            if item is not None:
+                item.setIcon(symbol_icon(symbol, color))
+        self.check_updates_button.setIcon(symbol_icon(Symbol.UPDATE, color))
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.PaletteChange:  # Light and Dark, High Contrast
+            self._paint_symbols()  # the icons follow the text…
+            for quiet in self.findChildren(_Quiet):
+                quiet.tint()  # …and so do the descriptions, which hold a palette of their own
+        super().changeEvent(event)
 
     # ----------------------------------------------------------------- navigation
     @property
@@ -496,6 +861,11 @@ class SettingsWindow(QWidget):
                 )
         self.plugin_list.setVisible(bool(entries))
         self.plugins_empty.setVisible(not entries)
+        for ordering in (self.move_up, self.move_down, self.arc_note, self.order_hint):
+            ordering.setVisible(bool(entries))  # nothing to order without a row
+        self._plugins_column.setStretchFactor(self._plugins_card, 1 if entries else 0)
+        grow = QSizePolicy.Policy.Expanding if entries else QSizePolicy.Policy.Maximum
+        self._plugins_card.setSizePolicy(QSizePolicy.Policy.Preferred, grow)  # empty: no taller
         self.broken_list.clear()
         for b in broken:
             self.broken_list.addItem(
@@ -590,6 +960,7 @@ class SettingsWindow(QWidget):
         if button is not None:
             button.setChecked(True)
         self.start_with_windows.setChecked(settings.start_with_windows)
+        self.check_for_updates.setChecked(settings.updates.check)
         self.jpeg_quality.set_value(settings.quality.jpeg)
         self.webp_quality.set_value(settings.quality.webp)
         self.avif_quality.set_value(settings.quality.avif)
@@ -634,6 +1005,9 @@ class SettingsWindow(QWidget):
 
     def _on_start_with_windows(self, checked: bool) -> None:
         self._store.update(start_with_windows=checked)
+
+    def _on_check_for_updates(self, checked: bool) -> None:
+        self._store.update(updates=replace(self._store.settings.updates, check=checked))
 
     def _on_quality(self, value: int) -> None:
         row = self.sender()

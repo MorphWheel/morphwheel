@@ -679,3 +679,23 @@ def test_hub_counts_read_as_proper_english(window: WheelWindow) -> None:
     enter(window, single)
     move(window, single, center(window) + QPointF(38, 0))  # the inner gap: the files line
     assert window.content().hub == HubText("photo.png", "1 file")
+
+
+def test_a_live_accent_change_reaches_a_wheel_that_is_up(
+    window: WheelWindow, monkeypatch: pytest.MonkeyPatch, qtbot: Any
+) -> None:
+    """An accent change raises no scheme signal; Windows' theme message arrives as
+    ApplicationPaletteChange on the style hints, and the wheel rebuilds its theme then."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtGui import QColor, QGuiApplication
+
+    import morphwheel.ui.wheel.window as window_module
+    from morphwheel.ui.theme import Theme
+
+    new = Theme.build(Scheme.DARK, accent=QColor("#E81123"))
+    monkeypatch.setattr(window_module, "current_theme", lambda *a: new)
+    assert window.theme is not new
+    QCoreApplication.sendEvent(
+        QGuiApplication.styleHints(), QEvent(QEvent.Type.ApplicationPaletteChange)
+    )
+    qtbot.waitUntil(lambda: window.theme is new, timeout=1000)

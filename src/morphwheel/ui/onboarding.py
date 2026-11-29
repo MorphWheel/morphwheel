@@ -31,6 +31,10 @@ def onboarding_toast(trigger_key: TriggerKey) -> ToastModel:
     body = translate("Onboarding", "Drag an image in File Explorer, then press %1.").replace(
         "%1", trigger_key_label(trigger_key)
     )
+    # RD-43 (S8-2): the daily update check is said here, on the first run, and in Settings.
+    body += "\n" + translate(
+        "Onboarding", "It checks GitHub for updates once a day; you can turn that off in Settings."
+    )
     actions = (
         ToastAction(ActionKind.DISMISS, translate("Onboarding", "Got it")),
         ToastAction(ActionKind.SETTINGS, translate("Onboarding", "Settings"), SETTINGS_PAGE),

@@ -56,6 +56,9 @@ class ActionKind(StrEnum):
     DISMISS = "dismiss"  # "Got it": the toast just goes (every action dismisses its toast)
     SETTINGS = "settings"  # payload: the settings page to open
     INSTALL_HEIC = "install_heic"  # the offer's button (A6): the app asks for consent first
+    UPDATE = "update"  # download, verify, install and restart (RD-43)
+    RELEASE_NOTES = "release_notes"  # payload: the release page's URL
+    SKIP_VERSION = "skip_version"  # payload: the version never to offer again
 
 
 class EngineFailure(StrEnum):
@@ -330,12 +333,76 @@ def heic_offer_toast(size: int) -> ToastModel:
         "Toast", "Install it to convert HEIC photos. The download is %1 from PyPI."
     ).replace("%1", human_size(size))
     action = ToastAction(ActionKind.INSTALL_HEIC, translate("Toast", "Install"))
-    return ToastModel(
-        ToastKind.INFO,
+    return ToastModel(  # an offer, not a result: the hint's ◎, never the success ✓
+        ToastKind.HINT,
         translate("Toast", "HEIC support isn't installed."),
         body,
         ERROR_MS,
         (action,),
+    )
+
+
+def update_available_toast(version: str, page_url: str) -> ToastModel:
+    """A newer release (RD-43): an offer, so the hint's look; the tray keeps it after it goes."""
+    actions = (
+        ToastAction(ActionKind.UPDATE, translate("Toast", "Update")),
+        ToastAction(ActionKind.RELEASE_NOTES, translate("Toast", "What's new"), page_url),
+        ToastAction(ActionKind.SKIP_VERSION, translate("Toast", "Skip this version"), version),
+    )
+    return ToastModel(
+        ToastKind.HINT,
+        translate("Toast", "Morphwheel %1 is available").replace("%1", version),
+        translate("Toast", "Update now: Morphwheel installs it and starts again by itself."),
+        ERROR_MS,
+        actions,
+    )
+
+
+def update_working_toast(version: str) -> ToastModel:
+    return ToastModel(
+        ToastKind.WORKING,
+        translate("Toast", "Downloading Morphwheel %1…").replace("%1", version),
+        "",
+        STICKY,
+    )
+
+
+def update_ready_toast(version: str) -> ToastModel:
+    """Verified: Morphwheel closes in a moment (once nothing is running) and starts again."""
+    return ToastModel(
+        ToastKind.HINT,
+        translate("Toast", "Installing Morphwheel %1").replace("%1", version),
+        translate("Toast", "Morphwheel closes in a moment and starts again by itself."),
+        STICKY,
+    )
+
+
+def update_failed_toast(kind: str) -> ToastModel:
+    """A check the user asked for, or a download, that didn't succeed (``UpdateError.kind``)."""
+    bodies = {
+        "network": translate(
+            "Toast", "Couldn't reach GitHub. Check your connection and try again."
+        ),
+        "release": translate("Toast", "The latest release isn't ready to install yet."),
+        "integrity": translate(
+            "Toast", "The download didn't match the signed release, so nothing was installed."
+        ),
+        "write": translate("Toast", "The download couldn't be saved, so nothing was installed."),
+    }
+    return ToastModel(
+        ToastKind.ERROR,
+        translate("Toast", "Couldn't update Morphwheel"),
+        bodies.get(kind, bodies["network"]),
+        ERROR_MS,
+    )
+
+
+def up_to_date_toast(version: str) -> ToastModel:
+    """The answer to a check the user asked for (a result: the plain check mark)."""
+    return ToastModel(
+        ToastKind.INFO,
+        translate("Toast", "Morphwheel is up to date"),
+        translate("Toast", "Version %1 is the latest.").replace("%1", version),
     )
 
 

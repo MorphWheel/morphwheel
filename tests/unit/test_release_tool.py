@@ -160,3 +160,85 @@ def test_check_installer_wants_exactly_one_file_under_the_limit(
         release.check_installer(tmp_path, "0.1.0", 45)  # two installers: ambiguous
     exe.unlink()
     assert release.main(["check-installer", str(tmp_path), "--version", "0.1.0.dev0"]) == 0
+
+
+# ------------------------------------------------------------------------ the update key (RD-45)
+def _sums(folder: Path) -> Path:
+    installer = folder / "morphwheel-0.2.0-setup.exe"
+    installer.write_bytes(b"MZ the installer")
+    sums = folder / "SHA256SUMS.txt"
+    digest = hashlib.sha256(installer.read_bytes()).hexdigest()
+    sums.write_bytes(f"{digest}  {installer.name}\n".encode())
+    return sums
+
+
+def test_sign_vouches_only_for_files_it_has_checked(tmp_path: Path) -> None:
+    """Review finding 5: a list naming a file that isn't here, or isn't what it says, or a line
+    the app would refuse, is never signed."""
+    key = tmp_path / "a.key"
+    public = bytes.fromhex(release.keygen(key))
+    sums = _sums(tmp_path)
+    (tmp_path / "morphwheel-0.2.0-setup.exe").write_bytes(b"MZ something else")
+    with pytest.raises(release.ReleaseError, match="does not match"):
+        release.sign(sums, key, public)
+    (tmp_path / "morphwheel-0.2.0-setup.exe").unlink()
+    with pytest.raises(release.ReleaseError, match="missing"):
+        release.sign(sums, key, public)
+    sums.write_text(f"{'ab' * 32}  name with spaces.exe\n", encoding="utf-8")
+    with pytest.raises(release.ReleaseError, match="not a sha256sum line"):
+        release.sign(sums, key, public)
+    assert not (tmp_path / "SHA256SUMS.txt.sig").exists()
+
+
+def test_keygen_seals_the_key_and_sign_makes_a_signature_the_app_accepts(tmp_path: Path) -> None:
+    from morphwheel.platform import signature
+
+    key = tmp_path / "keys" / "morphwheel.key"
+    backup = tmp_path / "usb" / "morphwheel.raw"
+    public = bytes.fromhex(release.keygen(key, backup))
+    assert key.read_bytes().startswith(release.KEY_MAGIC)
+    assert backup.read_bytes().startswith(release.BACKUP_MAGIC)
+    raw = backup.read_bytes()[len(release.BACKUP_MAGIC) :]
+    assert raw not in key.read_bytes()  # the main copy is encrypted
+    sums = _sums(tmp_path)
+    for k in (key, backup):  # the sealed key and the offline backup both sign
+        sig = release.sign(sums, k, public)
+        assert sig == tmp_path / "SHA256SUMS.txt.sig"
+        assert signature.verify(sums.read_bytes(), sig.read_bytes(), public)
+
+
+def test_keygen_never_overwrites_and_stays_out_of_the_repository(tmp_path: Path) -> None:
+    key = tmp_path / "morphwheel.key"
+    key.write_bytes(b"an older key")
+    with pytest.raises(release.ReleaseError, match="never overwritten"):
+        release.keygen(key)
+    assert key.read_bytes() == b"an older key"
+    with pytest.raises(release.ReleaseError, match="outside the repository"):
+        release.keygen(release.REPO / "morphwheel.key")
+    assert not (release.REPO / "morphwheel.key").exists()
+
+
+def test_sign_refuses_a_key_the_app_doesnt_trust_and_a_malformed_list(tmp_path: Path) -> None:
+    key = tmp_path / "a.key"
+    release.keygen(key)
+    other = bytes.fromhex(release.keygen(tmp_path / "b.key"))
+    sums = _sums(tmp_path)
+    with pytest.raises(release.ReleaseError, match="not the key the app trusts"):
+        release.sign(sums, key, other)
+    assert not (tmp_path / "SHA256SUMS.txt.sig").exists()
+    sums.write_text("not a checksum line\n", encoding="utf-8")
+    with pytest.raises(release.ReleaseError, match="not a sha256sum line"):
+        release.sign(sums, key, other)
+    junk = tmp_path / "junk.key"
+    junk.write_bytes(b"hello")
+    with pytest.raises(release.ReleaseError, match="not a Morphwheel update key"):
+        release.sign(_sums(tmp_path), junk, other)
+
+
+def test_the_trusted_key_is_read_from_the_app(tmp_path: Path) -> None:
+    source = tmp_path / "updates.py"
+    source.write_text('UPDATE_PUBLIC_KEY = ""\n', encoding="utf-8")
+    with pytest.raises(release.ReleaseError, match="run keygen first"):
+        release.trusted_public_key(source)
+    source.write_text(f'UPDATE_PUBLIC_KEY = "{"0f" * 64}"\n', encoding="utf-8")
+    assert release.trusted_public_key(source) == bytes.fromhex("0f" * 64)

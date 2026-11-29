@@ -9,6 +9,14 @@
 ;   skipped in silent mode (winget).
 ; - One instance (RD-23c): AppMutex is the app's exact mutex name, Local\Morphwheel; Setup and the
 ;   uninstaller refuse to run while the app runs.
+; - The app's own update (RD-43, RD-45) runs this Setup with /SILENT /update=1 /waitpid=<pid>
+;   [/oldexe=<path>] and then quits. InitializeSetup, which Inno runs before its AppMutex check,
+;   waits up to 30 s for the app's mutex to go and then for the process itself to end (the app
+;   releases its mutex early in its shutdown, while its files are still in use); after the install
+;   the new version is started (the [Run] entry checked by IsUpdate; the interactive "Launch"
+;   stays skipped when silent). An update that doesn't install (a wait that ran out, a failed
+;   copy) starts the old exe again in DeinitializeSetup, so the user is never left without the
+;   app. Without /update=1 nothing waits.
 ; - Start with Windows (RD-23): the task writes HKCU\...\Run\Morphwheel exactly as the app does
 ;   (the exe path, quoted only when it has a space: subprocess.list2cmdline's rule for one argument;
 ;   a Windows path can't contain a quote or a tab). The task is unchecked on a fresh install (the
@@ -127,6 +135,7 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\morphwheel.exe"
 
 [Run]
 Filename: "{app}\morphwheel.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall runasoriginaluser skipifsilent
+Filename: "{app}\morphwheel.exe"; Flags: nowait runasoriginaluser; Check: IsUpdate
 
 [Code]
 const
@@ -218,8 +227,71 @@ end;
 
 { ---- events }
 
+{ ---- the app's own update (RD-45) }
+
+function IsUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:update|0}') = '1';
+end;
+
+function OpenProcess(DesiredAccess: DWORD; InheritHandle: Boolean; ProcessId: DWORD): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Milliseconds: DWORD): DWORD;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+
+const
+  SYNCHRONIZE = $00100000;
+  UPDATE_WAIT_MS = 30000;
+
+var
+  UpdateInstalled: Boolean;  { the update's files are in: no need to start the old exe }
+
+procedure WaitForTheAppToQuit();
+var
+  Waited: Integer;
+  Pid: Integer;
+  Process: THandle;
+begin
+  Waited := 0;
+  while CheckForMutexes('Local\Morphwheel') and (Waited < UPDATE_WAIT_MS div 100) do
+  begin
+    Sleep(100);
+    Waited := Waited + 1;
+  end;
+  Log('update: waited ' + IntToStr(Waited * 100) + ' ms for the mutex');
+  Pid := StrToIntDef(ExpandConstant('{param:waitpid|0}'), 0);
+  if Pid > 0 then
+  begin
+    Process := OpenProcess(SYNCHRONIZE, False, Pid);
+    if Process <> 0 then  { 0: it has already ended }
+    begin
+      Log('update: waiting for process ' + IntToStr(Pid) + ', result ' +
+        IntToStr(WaitForSingleObject(Process, UPDATE_WAIT_MS)));
+      CloseHandle(Process);
+    end;
+  end;
+end;
+
+procedure DeinitializeSetup();
+var
+  OldExe: String;
+  Code: Integer;
+begin
+  if IsUpdate() and not UpdateInstalled then
+  begin
+    OldExe := ExpandConstant('{param:oldexe|}');
+    if (OldExe <> '') and FileExists(OldExe) then
+    begin
+      Log('update: not installed; starting the old version again');
+      Exec(OldExe, '', '', SW_SHOWNORMAL, ewNoWait, Code);
+    end;
+  end;
+end;
+
 function InitializeSetup(): Boolean;
 begin
+  if IsUpdate() then
+    WaitForTheAppToQuit();  { before Inno's own AppMutex check, which would abort a silent run }
   Result := RefuseIfElevated();
   HadRunValue := RegValueExists(HKCU, RunKey, RunValueName);
   Mirrored := False;
@@ -238,7 +310,10 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
+  begin
     ApplyAutostartTask();
+    UpdateInstalled := True;
+  end;
 end;
 
 function InitializeUninstall(): Boolean;

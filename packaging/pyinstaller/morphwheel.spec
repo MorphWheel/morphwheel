@@ -6,8 +6,8 @@
   its own Analysis that excludes PySide6, so PyInstaller's PySide6 runtime hook never runs in a
   worker (S0 finding 1). Both share one ``_internal`` folder.
 - The builtin plugin's ``plugin.toml`` ships as a data file beside the code (read by path, R5).
-- The wheel's four Fluent icons (``ui/wheel/fluent/*.svg``, RD-36) ship the same way, read by path
-  through ``qsvg``. ``--worker-check`` fails if one doesn't load.
+- The wheel's four Fluent icons (``ui/wheel/fluent/*.svg``, RD-36) and the windows' five
+  (``ui/fluent/*.svg``, RD-44) ship the same way, read by path through ``qsvg``. ``--worker-check`` fails if one doesn't load.
 
 S0 built the drag probe from this spec; the probe now runs from source only. S7 finalizes the spec:
 the icon (``assets/icon/morphwheel.ico``, rendered by ``tools/make_icon.py`` from the same painter
@@ -81,6 +81,10 @@ FLUENT = SRC / "morphwheel" / "ui" / "wheel" / "fluent"
 if not any(FLUENT.glob("*.svg")):  # an empty glob would abort the build without a word on why
     raise SystemExit(f"morphwheel.spec: the wheel's icons are missing from {FLUENT}")
 DATAS.append((str(FLUENT / "*.svg"), "morphwheel/ui/wheel/fluent"))  # RD-36
+SYMBOLS = SRC / "morphwheel" / "ui" / "fluent"  # the windows' icons (RD-44), the same way
+if not any(SYMBOLS.glob("*.svg")):
+    raise SystemExit(f"morphwheel.spec: the windows' icons are missing from {SYMBOLS}")
+DATAS.append((str(SYMBOLS / "*.svg"), "morphwheel/ui/fluent"))
 DATAS += license_datas()  # S7: every runtime dependency's text, Python's, Qt's
 TRANSLATIONS = SRC / "morphwheel" / "i18n" / "translations"
 if any(TRANSLATIONS.glob("*.qm")):  # tools/translations.py release; an empty glob aborts

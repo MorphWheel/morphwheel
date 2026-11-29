@@ -64,6 +64,15 @@ class PluginPrefs:
 
 
 @dataclass(frozen=True)
+class UpdatePrefs:
+    """The update check (RD-43 S8-2): on by default, once a day; ``skipped`` is the version the
+    user chose to skip ("" for none), so it is never offered again (a later one is)."""
+
+    check: bool = True
+    skipped: str = ""
+
+
+@dataclass(frozen=True)
 class Settings:
     schema: int = SCHEMA
     trigger_key: TriggerKey = "shift"
@@ -75,6 +84,7 @@ class Settings:
     quality: Quality = Quality()
     compress: Compress = Compress()
     plugins: PluginPrefs = PluginPrefs()
+    updates: UpdatePrefs = UpdatePrefs()
 
     def converter_options(self) -> dict[str, object]:
         """The ``Task.options`` the built-in converter documents (``builtin/pillow_images``)."""
@@ -114,6 +124,7 @@ def parse_settings(data: Mapping[str, object]) -> Parsed:
     quality = p.table("quality")
     compress = p.table("compress")
     plugins = p.table("plugins")
+    updates = p.table("updates")
     settings = Settings(
         schema=schema,
         trigger_key=p.choice("trigger_key", TRIGGER_KEYS, DEFAULTS.trigger_key, str.lower),
@@ -136,6 +147,10 @@ def parse_settings(data: Mapping[str, object]) -> Parsed:
         plugins=PluginPrefs(
             enabled=plugins.str_list("enabled"),
             order=plugins.str_list("order"),
+        ),
+        updates=UpdatePrefs(
+            check=updates.bool("check", DEFAULTS.updates.check),
+            skipped=updates.text("skipped", DEFAULTS.updates.skipped),
         ),
     )
     return Parsed(settings, tuple(p.problems))

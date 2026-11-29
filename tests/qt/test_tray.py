@@ -110,7 +110,9 @@ def test_the_menu_asks_and_pause_does_not_loop(qtbot: QtBot) -> None:
         "About Morphwheel",
         "Quit",
     ]
-    assert tray.menu.actions()[3].isSeparator()
+    assert tray.menu.actions()[0] is tray.update_item  # first, hidden until an update waits
+    assert not tray.update_item.isVisible()
+    assert tray.menu.actions()[4].isSeparator()
     asked: list[object] = []
     tray.pause_toggled.connect(lambda v: asked.append(("pause", v)))
     tray.settings_requested.connect(lambda: asked.append("settings"))
@@ -180,3 +182,42 @@ def test_the_animation_runs_only_while_working_shown_and_moving(qtbot: QtBot) ->
     tray.set_working(0, 4)
     assert not tray.animating  # C7: a fixed dot, no timer
     tray.hide()
+
+
+def test_the_update_item_shows_while_an_update_waits(qtbot: QtBot) -> None:
+    tray = TrayIcon(motion_enabled=lambda: False)
+    asked: list[str] = []
+    tray.update_requested.connect(lambda: asked.append("update"))
+    tray.set_update("0.2.1")
+    assert tray.update_item.isVisible()
+    assert tray.update_item.text() == "Update to 0.2.1…"
+    tray.update_item.trigger()
+    assert asked == ["update"]
+    tray.set_update(None)
+    assert not tray.update_item.isVisible()
+
+
+def test_a_taskbar_mode_switch_repaints_the_icon(qtbot: QtBot) -> None:
+    """Windows' theme message reaches Qt as ApplicationPaletteChange events on the style hints
+    (three per message): the tray reads the taskbar mode again, once."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtGui import QGuiApplication
+
+    reads: list[int] = []
+    light = {"on": False}
+
+    def light_taskbar() -> bool:
+        reads.append(1)
+        return light["on"]
+
+    tray = TrayIcon(motion_enabled=lambda: False, light_taskbar=light_taskbar)
+    before = len(reads)
+    light["on"] = True  # the user switched the taskbar to Light; the app mode stayed
+    for _ in range(3):
+        QCoreApplication.sendEvent(
+            QGuiApplication.styleHints(), QEvent(QEvent.Type.ApplicationPaletteChange)
+        )
+    qtbot.waitUntil(lambda: len(reads) > before, timeout=1000)
+    QCoreApplication.processEvents()
+    assert len(reads) == before + 1  # three events, one refresh
+    assert tray._light is True

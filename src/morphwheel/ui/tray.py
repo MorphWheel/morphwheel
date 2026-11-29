@@ -48,6 +48,7 @@ from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 from morphwheel.i18n import translate
 from morphwheel.settings.model import TriggerKey
 from morphwheel.ui.text import trigger_key_label
+from morphwheel.ui.theme import ThemeWatcher
 
 log = logging.getLogger("morphwheel.ui.tray")
 
@@ -146,6 +147,7 @@ class TrayIcon(QObject):
     log_folder_requested = Signal()
     about_requested = Signal()
     quit_requested = Signal()
+    update_requested = Signal()  # RD-43: the waiting update's menu item
     alert_clicked = Signal(str)  # the alerts' details, joined; the alerts are cleared
 
     def __init__(
@@ -178,6 +180,10 @@ class TrayIcon(QObject):
         self._about_action.triggered.connect(self.about_requested)
         self._quit_action = QAction(translate("Tray", "Quit"), self._menu)
         self._quit_action.triggered.connect(self.quit_requested)
+        self._update_action = QAction(self._menu)  # shown while an update waits (RD-43)
+        self._update_action.triggered.connect(self.update_requested)
+        self._update_action.setVisible(False)
+        self._menu.addAction(self._update_action)
         self._menu.addAction(self._pause_action)
         self._menu.addAction(self._settings_action)
         self._menu.addAction(self._log_action)
@@ -192,6 +198,10 @@ class TrayIcon(QObject):
         self._timer.setInterval(FRAME_MS)
         self._timer.timeout.connect(self._tick)
         QGuiApplication.styleHints().colorSchemeChanged.connect(self._refresh)
+        # The taskbar's own mode raises no scheme signal (only the app mode does): the watcher
+        # sees Windows' theme message, and the refresh reads the taskbar mode again.
+        self._theme_watcher = ThemeWatcher(self)
+        self._theme_watcher.changed.connect(self._refresh)
         self._refresh()
 
     # ----------------------------------------------------------------- read-backs
@@ -258,6 +268,16 @@ class TrayIcon(QObject):
     def set_trigger_key(self, key: TriggerKey) -> None:
         self._trigger_key = key
         self._refresh()
+
+    def set_update(self, version: str | None) -> None:
+        """The menu's "Update to <version>…" item while a newer release waits; ``None`` hides it."""
+        if version is not None:
+            self._update_action.setText(translate("Tray", "Update to %1…").replace("%1", version))
+        self._update_action.setVisible(version is not None)
+
+    @property
+    def update_item(self) -> QAction:
+        return self._update_action
 
     def set_paused(self, paused: bool) -> None:
         self._pause_action.setChecked(paused)  # setChecked never fires ``triggered``: no loop

@@ -220,7 +220,9 @@ class ToastWidget(QWidget):
         self._body.setText(model.body)
         self._body.setVisible(bool(model.body))
         progress = model.progress
-        self.bar.setVisible(progress is not None and self._motion.enabled)  # §8: text when off
+        # A batch shows its bar with or without animations (RD-43, S8-6): it fills in steps,
+        # which isn't motion, and the "5 / 12" text stays beside it.
+        self.bar.setVisible(progress is not None)
         if progress is not None:
             self.bar.set_progress(progress.done, progress.total)
 

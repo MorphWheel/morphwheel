@@ -16,8 +16,11 @@ Morphwheel is a free, open-source (MIT) image converter for Windows.
 - **Your original file is never touched.** Morphwheel never moves, overwrites or deletes a source file.
   Every drop is accepted as a copy, outputs are always new files, and each source is checked after
   every conversion.
-- **Local and private.** There is no telemetry and no network use, unless you opt in to an engine
-  download, such as HEIC support. See [PRIVACY.md](PRIVACY.md).
+- **Local and private.** Your images never leave your PC, and there is no telemetry. The only
+  network use is a daily check for a new version (off with one switch) and downloads you ask for:
+  an update, or an engine such as HEIC support. See [PRIVACY.md](PRIVACY.md).
+- **One-click updates.** When a new version is out, Morphwheel says so; *Update* downloads it,
+  checks the maintainer's signature, installs it and starts again.
 - **Extensible in Python.** The built-in converter uses the same plugin API you can use to write your
   own. See [docs/plugins.md](docs/plugins.md).
 

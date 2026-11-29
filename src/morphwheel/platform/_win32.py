@@ -36,6 +36,8 @@ shcore = ctypes.WinDLL("shcore", use_last_error=True)
 userenv = ctypes.WinDLL("userenv", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 ole32 = ctypes.WinDLL("ole32", use_last_error=True)
+bcrypt = ctypes.WinDLL("bcrypt", use_last_error=True)  # CNG: the update signature (RD-45)
+crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)  # DPAPI: the release key at rest
 
 # --------------------------------------------------------------------------- constants
 # Window messages and raw input (winuser.h)
@@ -223,6 +225,10 @@ class STARTUPINFOW(ctypes.Structure):
     ]
 
 
+class DATA_BLOB(ctypes.Structure):
+    _fields_ = [("cbData", wt.DWORD), ("pbData", POINTER(ctypes.c_char))]
+
+
 class PROCESS_INFORMATION(ctypes.Structure):
     _fields_ = [
         ("hProcess", wt.HANDLE),
@@ -340,6 +346,98 @@ _sig(
 _sig(ole32.CoInitializeEx, ctypes.HRESULT, ctypes.c_void_p, wt.DWORD)
 _sig(ole32.CoUninitialize, None)
 _sig(kernel32.GetDriveTypeW, wt.UINT, wt.LPCWSTR)
+
+# CNG (bcrypt.dll): ECDSA P-256 for the update signature (RD-45). Each returns an NTSTATUS.
+NTSTATUS = ctypes.c_long
+_sig(
+    bcrypt.BCryptOpenAlgorithmProvider,
+    NTSTATUS,
+    POINTER(ctypes.c_void_p),
+    wt.LPCWSTR,
+    wt.LPCWSTR,
+    wt.ULONG,
+)
+_sig(bcrypt.BCryptCloseAlgorithmProvider, NTSTATUS, ctypes.c_void_p, wt.ULONG)
+_sig(
+    bcrypt.BCryptGenerateKeyPair,
+    NTSTATUS,
+    ctypes.c_void_p,
+    POINTER(ctypes.c_void_p),
+    wt.ULONG,
+    wt.ULONG,
+)
+_sig(bcrypt.BCryptFinalizeKeyPair, NTSTATUS, ctypes.c_void_p, wt.ULONG)
+_sig(
+    bcrypt.BCryptImportKeyPair,
+    NTSTATUS,
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+    wt.LPCWSTR,
+    POINTER(ctypes.c_void_p),
+    ctypes.c_char_p,
+    wt.ULONG,
+    wt.ULONG,
+)
+_sig(
+    bcrypt.BCryptExportKey,
+    NTSTATUS,
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+    wt.LPCWSTR,
+    ctypes.c_void_p,
+    wt.ULONG,
+    POINTER(wt.ULONG),
+    wt.ULONG,
+)
+_sig(
+    bcrypt.BCryptSignHash,
+    NTSTATUS,
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+    ctypes.c_char_p,
+    wt.ULONG,
+    ctypes.c_void_p,
+    wt.ULONG,
+    POINTER(wt.ULONG),
+    wt.ULONG,
+)
+_sig(
+    bcrypt.BCryptVerifySignature,
+    NTSTATUS,
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+    ctypes.c_char_p,
+    wt.ULONG,
+    ctypes.c_char_p,
+    wt.ULONG,
+    wt.ULONG,
+)
+_sig(bcrypt.BCryptDestroyKey, NTSTATUS, ctypes.c_void_p)
+
+# DPAPI (crypt32.dll): the release signing key, encrypted for the Windows account at rest.
+_sig(
+    crypt32.CryptProtectData,
+    wt.BOOL,
+    POINTER(DATA_BLOB),
+    wt.LPCWSTR,
+    POINTER(DATA_BLOB),
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+    wt.DWORD,
+    POINTER(DATA_BLOB),
+)
+_sig(
+    crypt32.CryptUnprotectData,
+    wt.BOOL,
+    POINTER(DATA_BLOB),
+    ctypes.c_void_p,
+    POINTER(DATA_BLOB),
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+    wt.DWORD,
+    POINTER(DATA_BLOB),
+)
+_sig(kernel32.LocalFree, ctypes.c_void_p, ctypes.c_void_p)
 
 
 # --------------------------------------------------------------------------- marshalling helpers

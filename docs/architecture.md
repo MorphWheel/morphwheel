@@ -150,7 +150,9 @@ above the Compress, PDF and More labels and the hub's Cancel, loaded when the wi
 shrink and ends every fade in `hide()`, `sniffer` is the thread above. Toasts (`toasts/`) never take
 focus and stack bottom-right of the drop's screen. The tray, the settings window, the onboarding and
 the dialogs are ordinary non-modal windows; the only modal is the elevated warning before the
-controller starts (RD-22).
+controller starts (RD-22). The settings window takes Windows 11's look from the palette, never a
+stylesheet: page headings, rounded cards of rows, quieter descriptions, and five Fluent icons
+(`ui/symbols.py`, `ui/fluent/`) tinted to the text colour (RD-44).
 
 **`settings`**: a typed `Settings` model with a schema number, loaded with per-field fallbacks and
 saved atomically; a save re-reads the file and merges, so keys from a newer version and hand edits

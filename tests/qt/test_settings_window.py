@@ -8,12 +8,14 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QColor, QImage, QPalette
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
 from pytestqt.qtbot import QtBot
 
 import morphwheel.settings.store as store_module
+import morphwheel.ui.settings_window as settings_window
 from conftest import render_widget
 from morphwheel.plugins.discovery import BrokenKind, BrokenPlugin, Discovery
 from morphwheel.plugins.manifest import builtin_manifest, parse_manifest
@@ -24,7 +26,10 @@ from morphwheel.ui.settings_window import (
     _BROKEN_HEADLINES,
     COMMIT_DELAY_MS,
     PAGES,
+    SECONDARY_ALPHA,
     SettingsWindow,
+    _Card,
+    _SettingRow,
 )
 
 pytestmark = pytest.mark.usefixtures("qapp")
@@ -395,3 +400,151 @@ def test_the_folder_and_rescan_buttons_ask_the_app(window: SettingsWindow) -> No
 
 def test_every_broken_kind_has_a_headline() -> None:
     assert set(_BROKEN_HEADLINES) == set(BrokenKind)
+
+
+def test_the_plugins_page_stays_together_without_plugins(window: SettingsWindow) -> None:
+    """With no plugins the list is hidden; its spare height must not spread the rows apart
+    (seen 2026-11-29: the empty note, the buttons and the warning spaced down the whole page)."""
+    window.resize(720, 640)
+    window.select_page("plugins")
+    none = Discovery((builtin_manifest(),), (), Path("C:/plugins"))  # type: ignore[arg-type]
+    window.set_plugins(build_registry(none, PluginPrefs()))
+    QTest.qWait(0)
+    assert window.plugin_rows() == ()
+    for ordering in (window.move_up, window.move_down, window.arc_note, window.order_hint):
+        assert not ordering.isVisibleTo(window)  # nothing to order
+    empty = window.plugins_empty.geometry()
+    buttons = window.open_plugins_folder.geometry()
+    # measured from the note's top: a note stretched to fill the page has its text centred in it
+    gap = buttons.top() - empty.top() - window.plugins_empty.sizeHint().height()
+    assert gap < 40, gap
+    viewport = window.pages.currentWidget()
+    bottom = window.open_plugins_folder.mapTo(
+        viewport, window.open_plugins_folder.rect().bottomLeft()
+    )
+    assert viewport.height() - bottom.y() > 200  # the spare height sits below the rows
+
+    window.set_plugins(registry(PluginPrefs(enabled=("sample",), order=("sample", "heic_pro"))))
+    QTest.qWait(0)
+    assert window.move_up.isVisibleTo(window)
+    assert window.order_hint.isVisibleTo(window)
+    assert window.plugin_list.height() > 200  # the control: with rows, the list takes the room
+
+
+# ----------------------------------------------------------------------------- the look (RD-44)
+def _ink(widget: QWidget) -> set[str]:
+    """The opaque colours a widget painted (its corners are the background)."""
+    image = render_widget(widget)
+    assert isinstance(image, QImage)
+    return {
+        image.pixelColor(x, y).name()
+        for x in range(0, image.width(), 2)
+        for y in range(0, image.height(), 2)
+        if image.pixelColor(x, y).alpha() == 255
+    }
+
+
+def test_every_page_has_its_heading_and_the_sidebar_its_icons(window: SettingsWindow) -> None:
+    for row, name in enumerate(PAGES):
+        window.select_page(name)
+        page = window.pages.currentWidget()
+        headings = [label.text() for label in page.findChildren(QLabel)]
+        assert window.sidebar.item(row).text() in headings
+        assert not window.sidebar.item(row).icon().isNull()
+
+
+def test_the_sidebar_icons_follow_a_palette_change(window: SettingsWindow) -> None:
+    def colours() -> set[str]:
+        image = window.sidebar.item(0).icon().pixmap(QSize(20, 20), 2.0).toImage()
+        return {
+            image.pixelColor(x, y).name()
+            for x in range(image.width())
+            for y in range(image.height())
+            if image.pixelColor(x, y).alpha() == 255  # a stroke's core, not its antialiased edge
+        }
+
+    palette = QPalette(window.palette())
+    palette.setColor(QPalette.ColorRole.WindowText, QColor("#C42B1C"))
+    window.setPalette(palette)
+    assert colours() == {"#c42b1c"}
+    palette.setColor(QPalette.ColorRole.WindowText, QColor("#0F7B0F"))
+    window.setPalette(palette)
+    assert colours() == {"#0f7b0f"}
+
+
+def test_a_description_is_quieter_than_a_name_and_follows_the_scheme(
+    window: SettingsWindow,
+) -> None:
+    """The application palette changes under an open window (what a Light/Dark switch does on
+    Windows; the offscreen test platform has no scheme palettes, so it is set directly)."""
+    app = QApplication.instance()
+    assert isinstance(app, QApplication)
+    before = QPalette(app.palette())
+    rows = window.findChildren(_SettingRow)
+    described = [r for r in rows if r.description.text()]
+    assert described
+    try:
+        for ink in ("#000000", "#FFFFFF", "#123456"):
+            palette = QPalette(before)
+            palette.setColor(QPalette.ColorRole.WindowText, QColor(ink))
+            app.setPalette(palette)
+            QTest.qWait(0)
+            for row in described:
+                quiet = row.description.palette().color(QPalette.ColorRole.WindowText)
+                assert quiet.name() == QColor(ink).name(), row.title.text()  # the new colour…
+                assert quiet.alphaF() == pytest.approx(SECONDARY_ALPHA, abs=0.01)  # …quieter
+    finally:
+        app.setPalette(before)
+
+
+def test_under_high_contrast_cards_outline_and_text_is_full_strength(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings_window, "_high_contrast", lambda: True)
+    row = _SettingRow("Name", "What it does.", QWidget())
+    assert row.description.palette().color(QPalette.ColorRole.WindowText).alphaF() == 1.0
+    card = _Card()
+    qtbot.addWidget(card)
+    palette = QPalette(card.palette())
+    palette.setColor(QPalette.ColorRole.Window, QColor("#000000"))
+    palette.setColor(QPalette.ColorRole.Base, QColor("#202020"))
+    palette.setColor(QPalette.ColorRole.WindowText, QColor("#FFFF00"))
+    card.setPalette(palette)
+    card.resize(200, 80)
+    ink = _ink(card)
+    assert "#ffff00" in ink  # the outline in the system text colour
+    assert "#202020" not in ink  # the system window colour, not the Base tint
+    monkeypatch.setattr(settings_window, "_high_contrast", lambda: False)
+    assert "#202020" in _ink(card)  # the control: without High Contrast the card is Base
+
+
+def test_tab_walks_the_general_page_in_reading_order(window: SettingsWindow) -> None:
+    window.select_page("general")
+    window.trigger_key.setFocus()
+    order = [window.trigger_key]
+    for _ in range(3):
+        widget = window.focusWidget()
+        assert widget is not None
+        QTest.keyClick(widget, Qt.Key.Key_Tab)
+        order.append(window.focusWidget())
+    radios = set(window.wheel_size.buttons())
+    assert order[1] in radios
+    assert window.start_with_windows in order[2:]
+
+
+def test_the_about_page_shows_the_icon_the_version_and_the_settings_file(
+    window: SettingsWindow, store: SettingsStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window.select_page("about")
+    assert window.version_label.text() == "Version 0.1.0"
+    page = window.pages.currentWidget()
+    assert any(
+        label.pixmap() is not None and not label.pixmap().isNull()
+        for label in page.findChildren(QLabel)
+    )
+    opened: list[str] = []
+    monkeypatch.setattr(
+        settings_window.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile())
+    )
+    window.settings_folder_button.click()
+    assert [Path(p) for p in opened] == [store.path.parent]

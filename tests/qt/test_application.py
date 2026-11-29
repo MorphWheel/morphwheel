@@ -389,7 +389,9 @@ def test_got_it_is_remembered_and_quitting_is_not(
     first_run: FirstRun, make_app: MakeApp, app_paths_tmp: AppPaths
 ) -> None:
     first = first_run()
-    assert _bubble(first)[0].model.body == "Drag an image in File Explorer, then press Shift."
+    assert _bubble(first)[0].model.body.startswith(
+        "Drag an image in File Explorer, then press Shift."
+    )
     first.stop()  # quit with the bubble up: not an acknowledgement
     assert not _done_on_disk(app_paths_tmp)
 
@@ -668,7 +670,7 @@ def test_the_offer_leads_to_a_consent_a_download_and_a_live_catalog(
     app.window.engine_missing.emit()  # and another: the offer is once per run
     offer = _heic_toast(app)
     assert offer is not None
-    assert offer.model.kind is ToastKind.INFO
+    assert offer.model.kind is ToastKind.HINT  # an offer: not the success check
     assert offer.model.title == "HEIC support isn't installed."
     assert "929 B" in offer.model.body  # the pinned spec's size: the fake wheel's here
     assert [b.text() for b in offer.buttons] == ["Install"]
@@ -845,6 +847,18 @@ def test_worker_check_reports_qt_free_workers(
     assert out.strip().endswith("worker check: OK")
     assert sys.executable.lower() in out.lower()  # from source: python itself runs the workers
     assert "wheel icons: OK" in out
+    assert "window icons: OK" in out
+
+
+@pytest.mark.integration
+def test_worker_check_fails_when_a_window_icon_does_not_load(
+    app: Application, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    assert app.worker_check(symbols_dir=tmp_path) == EXIT_FAILED  # an empty folder: none load
+    out = capsys.readouterr().out
+    assert "wheel icons: OK" in out
+    assert "window icons: FAILED (GENERAL, CONVERSION, PLUGINS, ABOUT, UPDATE)" in out
+    assert out.strip().endswith("worker check: FAILED (window icons)")
 
 
 @pytest.mark.integration

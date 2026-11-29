@@ -68,7 +68,7 @@ from morphwheel.core.jobs import DropRequest
 from morphwheel.core.wheel_session import Accept, HubInfo, HubKind, SessionView, WheelSession
 from morphwheel.logs import timed
 from morphwheel.settings.model import WheelSize
-from morphwheel.ui.theme import Scheme, Theme, current_theme
+from morphwheel.ui.theme import Scheme, Theme, ThemeWatcher, current_theme
 from morphwheel.ui.wheel.animator import WheelAnimator
 from morphwheel.ui.wheel.drop_guard import assert_safe, force_copy, reject
 from morphwheel.ui.wheel.glyphs import Glyph, GlyphSet
@@ -161,6 +161,10 @@ class WheelWindow(QWidget):
         self.setFixedSize(edge, edge)
         self.winId()  # create the native window now: RegisterDragDrop happens here
         QGuiApplication.styleHints().colorSchemeChanged.connect(self._on_scheme_changed)
+        # An accent change raises no scheme signal: the watcher catches it, so a wheel that is
+        # up takes the new colour at once (it is read again at every show as well).
+        self._theme_watcher = ThemeWatcher(self)
+        self._theme_watcher.changed.connect(self._on_scheme_changed)
 
     # ----------------------------------------------------------------- state
     @property

@@ -26,7 +26,9 @@ KEY_NAMES = {"shift": "Shift", "ctrl": "Ctrl", "ctrl+shift": "Ctrl+Shift"}
 @pytest.mark.parametrize("key", TRIGGER_KEYS)  # a new key without a name fails here
 def test_the_bubble_names_the_key_from_the_settings(key: TriggerKey) -> None:
     model = onboarding_toast(key)
-    assert model.body == f"Drag an image in File Explorer, then press {KEY_NAMES[key]}."
+    first, second = model.body.split("\n")
+    assert first == f"Drag an image in File Explorer, then press {KEY_NAMES[key]}."
+    assert "updates once a day" in second  # RD-43: the check is said on the first run
 
 
 def test_the_bubble_is_a_sticky_hint_with_two_buttons() -> None:

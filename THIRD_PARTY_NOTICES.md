@@ -19,7 +19,7 @@ build ships.
 | Pillow | 13.0.0 | MIT-CMU (HPND) | `licenses\pillow-13.0.0\LICENSE`, which also carries the texts of the libraries compiled into it (next section) |
 | platformdirs | 4.13.4 | MIT | `licenses\platformdirs-4.13.4\LICENSE` |
 | tomli-w | 1.2.0 | MIT | `licenses\tomli-w-1.2.0\LICENSE` |
-| Fluent UI System Icons (four icons on the wheel: Arrow Minimize, Document PDF, More Horizontal, Dismiss; 20 px regular) | commit a3de632 of microsoft/fluentui-system-icons | MIT | `licenses\fluentui-system-icons\LICENSE.txt` |
+| Fluent UI System Icons (four icons on the wheel: Arrow Minimize, Document PDF, More Horizontal, Dismiss; five in the Settings window: Settings, Image Arrow Counterclockwise, Puzzle Piece, Info, Arrow Sync; 20 px regular) | commit a3de632 of microsoft/fluentui-system-icons | MIT | `licenses\fluentui-system-icons\LICENSE.txt` |
 
 ### Inside Python's Windows build
 
@@ -124,5 +124,6 @@ itself stays MIT. The download's own license texts are inside that wheel.
 
 The app icon, the wheel, the UI and the translations are Morphwheel's own work, under the MIT
 License (the name and logo as a brand are not licensed: see the README). No third-party fonts are bundled; text is rendered with the fonts Windows provides. The
-only third-party icons are the four Fluent UI System Icons on the wheel (Microsoft, MIT, listed
-under *Runtime*), shipped unchanged in `_internal\morphwheel\ui\wheel\fluent\`.
+only third-party icons are the Fluent UI System Icons, four on the wheel and five in the Settings
+window (Microsoft, MIT, listed under *Runtime*), shipped unchanged in
+`_internal\morphwheel\ui\wheel\fluent\` and `_internal\morphwheel\ui\fluent\`.

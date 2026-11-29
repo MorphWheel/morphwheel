@@ -166,3 +166,37 @@ def test_a_wrong_mutex_would_fail(iss: str) -> None:
     """Negative control: the agreement tests can fail."""
     broken = iss.replace("AppMutex=Local\\Morphwheel", "AppMutex=Morphwheel")
     assert _directive(broken, "AppMutex") != single_instance.MUTEX_NAME
+
+
+def test_the_apps_own_update_waits_for_it_and_starts_it_again(iss: str) -> None:
+    """RD-45: the app runs Setup with /SILENT /update=1 and quits. Inno runs InitializeSetup before
+    its AppMutex check (proven 2026-11-29 with a throwaway Setup: without the wait a silent run
+    aborts with exit 1 while the mutex is held; with it, it waits and installs), so the wait must
+    come first there, and only for an update."""
+    setup = iss.split("function InitializeSetup(): Boolean;", 1)[1].split("end;", 1)[0]
+    assert setup.index("WaitForTheAppToQuit()") < setup.index("RefuseIfElevated()")
+    assert "if IsUpdate() then" in setup
+    assert "ExpandConstant('{param:update|0}') = '1'" in iss
+    assert f"CheckForMutexes('{single_instance.MUTEX_NAME}')" in iss  # the app's exact mutex
+    run = iss.split("[Run]\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    assert len(run) == 2
+    relaunch = run[1]
+    assert r'Filename: "{app}\morphwheel.exe"' in relaunch
+    assert "Check: IsUpdate" in relaunch
+    assert "skipifsilent" not in relaunch  # an update is silent: it must start the app anyway
+    assert "postinstall" not in relaunch
+
+
+def test_an_update_waits_for_the_process_and_restores_the_old_app(iss: str) -> None:
+    """Review finding 2: the app releases its mutex early in its shutdown, so Setup also waits on
+    the process itself (/waitpid), and an update that doesn't install starts the old exe again
+    (/oldexe). Both proven 2026-11-29 with a throwaway Setup: it waited 3.2 s for a live process,
+    and a refused install started the old exe."""
+    assert "ExpandConstant('{param:waitpid|0}')" in iss
+    assert "OpenProcess(SYNCHRONIZE, False, Pid)" in iss
+    assert "WaitForSingleObject(Process, UPDATE_WAIT_MS)" in iss
+    deinit = iss.split("procedure DeinitializeSetup();", 1)[1].split("\nend;", 1)[0]
+    assert "IsUpdate() and not UpdateInstalled" in deinit
+    assert "ExpandConstant('{param:oldexe|}')" in deinit
+    post = iss.split("procedure CurStepChanged(CurStep: TSetupStep);", 1)[1].split("\nend;\n", 1)[0]
+    assert "UpdateInstalled := True;" in post

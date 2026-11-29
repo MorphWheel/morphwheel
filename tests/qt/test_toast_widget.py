@@ -122,7 +122,7 @@ def test_stripe_colors_follow_the_kind() -> None:
     assert stripe_color(ToastKind.INFO, p) == p.text_secondary
 
 
-def test_the_bar_shows_for_a_batch_and_text_only_without_motion(qtbot: QtBot) -> None:
+def test_the_bar_shows_for_a_batch_with_or_without_motion(qtbot: QtBot) -> None:
     batch = make(working_toast(4, "WebP", done=1), motion=True)
     qtbot.addWidget(batch)
     batch.appear()
@@ -135,8 +135,9 @@ def test_the_bar_shows_for_a_batch_and_text_only_without_motion(qtbot: QtBot) ->
     quiet = make(working_toast(4, "WebP", done=1), motion=False)
     qtbot.addWidget(quiet)
     quiet.appear()
-    assert not quiet.bar.isVisible()  # §8: "5 / 12" as text when animations are off
-    assert quiet.model.body == "1 / 4"
+    assert quiet.bar.isVisible()  # RD-43 (S8-6): the bar steps; it doesn't animate
+    assert quiet.bar.progress == (1, 4)
+    assert quiet.model.body == "1 / 4"  # the text stays beside the bar
     single = make(working_toast(1, "WebP", name="a.png"), motion=True)
     qtbot.addWidget(single)
     single.appear()
@@ -247,3 +248,14 @@ def test_every_label_is_plain_text(qtbot: QtBot) -> None:
     assert toast._body.textFormat() == Qt.TextFormat.PlainText
     assert toast._title.text() == markup
     assert QColor(toast.theme.palette.text).isValid()
+
+
+def test_an_offer_is_not_drawn_as_a_success() -> None:
+    """The HEIC offer used the INFO kind, whose glyph is the ✓ of "Already compact" (seen
+    2026-11-29): an offer to install something read as "done"."""
+    from morphwheel.ui.toasts.model import heic_offer_toast
+
+    theme = Theme.build(Scheme.LIGHT, accent=QColor("#0078D4"))
+    offer = ToastWidget(heic_offer_toast(9_400_000), theme, Motion(False))
+    assert offer._glyph.text() == "◎"
+    assert offer.model.duration_ms > 0  # the kind changes the look only: the offer still times out

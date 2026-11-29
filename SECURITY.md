@@ -19,6 +19,8 @@ within a few days and to say what we will do within two weeks.
 - Code execution through a crafted input file, for example through an image decoder.
 - Bypassing the plugin trust prompt, or loading plugin code into the main (GUI) process.
 - The opt-in engine download (HEIC): integrity, hash pinning, and download location.
+- The updater: a way to make it install a file the maintainer didn't sign, to point it at another
+  server, or to make it install an older version.
 - The installer and the release pipeline: a way to install as administrator, to tamper with what the
   workflow publishes, or a mismatch between the published installer and its checksum.
 - Anything that lets a lower-integrity (sandboxed) process open the wheel or drive a conversion.
@@ -61,6 +63,14 @@ Each rule below is enforced in code and covered by tests; the decision IDs refer
 
 - Every release ships `SHA256SUMS.txt` beside the installer; the release workflow verifies the
   checksums of what it publishes.
+- **Updates are signed by the maintainer.** Before a release is published, its `SHA256SUMS.txt`
+  is signed (ECDSA P-256) with a key kept offline on the maintainer's PC, never in the repository
+  or in CI, and `SHA256SUMS.txt.sig` is attached. The app carries the public key and installs an
+  update only if the list's signature verifies (through Windows' own cryptography), the
+  installer's SHA-256 is the list's line for the file the release's version names, the version is
+  newer than the running one, and every download came over HTTPS from GitHub. Anything else is
+  refused and nothing is installed. A checksum list without that signature would prove nothing:
+  whoever could replace the installer could replace the list too.
 - Code signing through SignPath Foundation is planned; the application follows the first
   release, which the Foundation requires. Until it is approved, releases are
   **unsigned**; once it is, the two executables and the installer are signed, and the installer's

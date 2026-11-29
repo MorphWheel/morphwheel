@@ -53,6 +53,9 @@ class ToastManager(QObject):
     settings_clicked = Signal(str)  # the settings page to open
     closed = Signal(str)  # the key of a toast the user closed (✕, a button, ``dismiss``, time)
     install_heic_clicked = Signal()  # the offer's Install (A6): the app asks for consent
+    update_clicked = Signal()  # RD-43: download, verify, install
+    release_notes_clicked = Signal(str)  # the release page
+    skip_version_clicked = Signal(str)  # the version to skip
 
     def __init__(
         self,
@@ -220,6 +223,12 @@ class ToastManager(QObject):
             self.settings_clicked.emit(str(action.payload))
         elif action.kind is ActionKind.INSTALL_HEIC:
             self.install_heic_clicked.emit()
+        elif action.kind is ActionKind.UPDATE:
+            self.update_clicked.emit()
+        elif action.kind is ActionKind.RELEASE_NOTES:
+            self.release_notes_clicked.emit(str(action.payload))
+        elif action.kind is ActionKind.SKIP_VERSION:
+            self.skip_version_clicked.emit(str(action.payload))
         # DISMISS: nothing to route; the widget dismisses itself after any action
 
     def _on_dismissed(self, toast: object) -> None:

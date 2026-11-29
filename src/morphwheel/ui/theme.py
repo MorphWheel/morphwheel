@@ -21,7 +21,7 @@ import functools
 from dataclasses import dataclass
 from enum import StrEnum
 
-from PySide6.QtCore import QEasingCurve, QPointF, Qt
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPalette, QStyleHints
 
 # WinUI durations (phase-3 §8), in milliseconds.
@@ -311,3 +311,32 @@ class Motion:
     @property
     def normal_ns(self) -> int:
         return self.ns(NORMAL_MS)
+
+
+class ThemeWatcher(QObject):
+    """``changed`` once per Windows theme change: the app mode, the taskbar (Windows) mode or the
+    accent colour (the S4 and S5 carry-overs).
+
+    Windows sends ``WM_SETTINGCHANGE`` "ImmersiveColorSet" for each of them; Qt answers with
+    ``ApplicationPaletteChange`` events to the ``QStyleHints`` object (three per message, even when
+    the palette is unchanged and every window is hidden; spike 2026-11-29), while
+    ``colorSchemeChanged`` fires only when the *app* mode changes. The filter sits on the style
+    hints alone: an application-wide filter would run Python on every event, mid-drag too. The
+    events of one message are folded into one ``changed`` on the next turn of the event loop.
+    """
+
+    changed = Signal()
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._hints = QGuiApplication.styleHints()  # held: the filter lives on this object
+        self._hints.installEventFilter(self)
+        self._fold = QTimer(self)
+        self._fold.setSingleShot(True)
+        self._fold.setInterval(0)
+        self._fold.timeout.connect(self.changed)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.ApplicationPaletteChange:
+            self._fold.start()
+        return False
