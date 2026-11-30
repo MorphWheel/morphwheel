@@ -7,7 +7,7 @@ All notable changes to Morphwheel are recorded here. The format follows
 The release workflow turns a version's section into the GitHub Release notes, so a version's
 section exists before its tag, headed `## [x.y.z] - Unreleased` until the release date is set.
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-11-30
 
 Updates in one click, and a new look: Windows 11 styling, spring motion, glass and a new icon.
 
