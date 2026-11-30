@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -53,3 +55,32 @@ def test_timed_warns_only_when_over_budget(caplog: pytest.LogCaptureFixture) -> 
     levels = {r.getMessage().split()[0]: r.levelno for r in caplog.records}
     assert levels["fast"] == logging.DEBUG
     assert levels["slow"] == logging.WARNING
+
+
+def test_uncaught_exceptions_reach_the_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The main thread's and a thread's: the installed app has no console to print them to."""
+    seen: list[str] = []
+    monkeypatch.setattr(sys, "excepthook", lambda *a: seen.append("main"))
+    monkeypatch.setattr(threading, "excepthook", lambda a: seen.append("thread"))
+    log_file = logs.setup_logging(tmp_path)
+    logs.install_crash_hooks()
+    logs.install_crash_hooks()  # a second call adds nothing
+    try:
+        raise ValueError("boom in a slot")
+    except ValueError:
+        sys.excepthook(*sys.exc_info())
+
+    def work() -> None:
+        raise RuntimeError("boom in a thread")
+
+    worker = threading.Thread(target=work, name="supervisor-7")
+    worker.start()
+    worker.join()
+    sys.excepthook(KeyboardInterrupt, KeyboardInterrupt(), None)
+    for handler in logging.getLogger("morphwheel").handlers:
+        handler.flush()
+    text = log_file.read_text(encoding="utf-8")
+    for part in ("CRITICAL", "boom in a slot", "Traceback", "boom in a thread", "supervisor-7"):
+        assert part in text
+    assert "KeyboardInterrupt" not in text
+    assert seen == ["main", "thread", "main"]  # the earlier hooks still run

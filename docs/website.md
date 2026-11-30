@@ -116,7 +116,8 @@ accent=QColor("#0078D4"))`:
 
 - **The wheel:** the test helpers in `tests/unit/builtin_targets.py`,
   `planned_session(Catalog.of(BUILTINS), ("lake.png",), WheelGeometry.for_size("M"))`; the pointer
-  near the hub with `HubText("lake.png", "1 file")` for the idle frame, and over JPG with
+  near the hub with `HubText("lake", "PNG · 1 file")` for the idle frame (the hub's S8 form,
+  RD-50), and over JPG with
   `HubText("→ JPG", "1 file")` and `Frame(bulge={SlotPos.N: 1.0})` for the hovered one. Paint with
   `paint_content` alone (no catch floor) into `blank_layer`, uncropped, so the frames stack.
 - **The toast:** `ToastWidget(ToastModel(ToastKind.SUCCESS, "Converted to JPG",
@@ -124,7 +125,9 @@ accent=QColor("#0078D4"))`:
   actions, rendered into a transparent image.
 
 The share image `og.png` is the dark JPG frame scaled to 720 px on a `#0c0c0d` canvas, with the icon,
-the headline in Segoe UI Bold and two lines in Segoe UI.
+the headline in Segoe UI Bold and two lines in Segoe UI: the icon (40 px) and *Morphwheel* (28 px
+Semibold) at the top left, the three words at 96 px, the two lines at 30 px in `#8A8A8E`, the frame
+centred at (900, 316). Re-rendered with the S8 look and the RD-49 mark (2026-11-29).
 
-Save the frames as WebP. Keep the file name short: at size M the hub elides a long name (`photo.png` becomes
-`ph…ng`).
+Save the frames as WebP. Keep the file name short: at size M the hub elides a long name. The toast
+images are 720 by 224 (`index.html` declares it).

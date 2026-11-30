@@ -14,6 +14,9 @@ Rules:
 - **``language`` is a BCP-47 tag or empty** (Windows' display language, D3). It is read at
   start by ``i18n.install``; this module can't judge a tag (no Qt), so any string passes and
   an unknown one is the app's warning. No picker shows it in v0.1 (phase-3 §6.2).
+- **``theme`` and ``animations`` default to ``"system"``** (RD-48): Follow Windows' Light/Dark
+  mode and its animation switch (C7). ``light``/``dark`` and ``on``/``off`` override them for
+  every surface; High Contrast still wins over a theme.
 - **The enums are case-insensitive** on the way in (``"Ctrl"``, ``"m"``) and canonical on the
   way out.
 - ``WheelSize`` lives here and ``ui.wheel.window`` imports it. ``TriggerKey`` is spelled again in
@@ -31,8 +34,12 @@ SCHEMA = 1
 
 TriggerKey = Literal["shift", "ctrl", "ctrl+shift"]
 WheelSize = Literal["S", "M", "L"]
+ThemeChoice = Literal["system", "light", "dark"]
+AnimationsChoice = Literal["system", "on", "off"]
 TRIGGER_KEYS: tuple[TriggerKey, ...] = get_args(TriggerKey)
 WHEEL_SIZES: tuple[WheelSize, ...] = get_args(WheelSize)
+THEMES: tuple[ThemeChoice, ...] = get_args(ThemeChoice)
+ANIMATIONS: tuple[AnimationsChoice, ...] = get_args(AnimationsChoice)
 
 QUALITY_RANGE = (1, 100)
 LONGEST_SIDE_RANGE = (1, 65_535)  # a side longer than the image means "no resize"
@@ -77,6 +84,8 @@ class Settings:
     schema: int = SCHEMA
     trigger_key: TriggerKey = "shift"
     wheel_size: WheelSize = "M"
+    theme: ThemeChoice = "system"  # RD-48
+    animations: AnimationsChoice = "system"  # RD-48
     start_with_windows: bool = False
     paused: bool = False
     onboarding_done: bool = False
@@ -129,6 +138,8 @@ def parse_settings(data: Mapping[str, object]) -> Parsed:
         schema=schema,
         trigger_key=p.choice("trigger_key", TRIGGER_KEYS, DEFAULTS.trigger_key, str.lower),
         wheel_size=p.choice("wheel_size", WHEEL_SIZES, DEFAULTS.wheel_size, str.upper),
+        theme=p.choice("theme", THEMES, DEFAULTS.theme, str.lower),
+        animations=p.choice("animations", ANIMATIONS, DEFAULTS.animations, str.lower),
         start_with_windows=p.bool("start_with_windows", DEFAULTS.start_with_windows),
         paused=p.bool("paused", DEFAULTS.paused),
         onboarding_done=p.bool("onboarding_done", DEFAULTS.onboarding_done),

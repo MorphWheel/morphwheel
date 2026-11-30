@@ -17,6 +17,7 @@ from morphwheel.ui.dialogs import (
     HeicConsent,
     PluginTrustPrompt,
     bring_to_front,
+    consent_box,
     elevated_box,
 )
 
@@ -158,8 +159,28 @@ def test_the_trust_prompt_shows_a_manifest_name_as_plain_text(qtbot: QtBot) -> N
     assert box is not None
     qtbot.addWidget(box)
     assert box.textFormat() == Qt.TextFormat.PlainText
-    label = box.findChild(QLabel, "qt_msgbox_informativelabel")
+    label = box.findChild(QLabel, "informative")
     assert label is not None
     assert label.textFormat() == Qt.TextFormat.PlainText
     assert '<a href="https://example.invalid">Evil</a> 1' in label.text()
     prompt.dismiss()
+
+
+def test_the_content_dialog_answers_esc_enter_and_close_like_a_message_box(qtbot: QtBot) -> None:
+    """RD-48: Windows 11's dialog keeps the safety rules: Esc and the close box click the escape
+    button (Cancel), Return the default one; the confirming button comes first in the footer."""
+    clicked: list[str] = []
+    box, install = consent_box("Install?", "Install", lambda b: clicked.append(b.text()))
+    qtbot.addWidget(box)
+    box.show()
+    qtbot.waitExposed(box)
+    assert [b.text() for b in sorted(box.buttons(), key=lambda b: b.x())] == ["Install", "Cancel"]
+    assert install.width() == box.escapeButton().width()  # an equal share each
+    for key in (Qt.Key.Key_Escape, Qt.Key.Key_Return):
+        box.show()
+        QTest.keyClick(box, key)
+        assert not box.isVisible()
+    box.show()
+    box.close()  # the title bar's ✕
+    assert clicked == ["Cancel", "Cancel", "Cancel"]  # Return is Cancel too: the default
+    assert box.clickedButton() is box.escapeButton()

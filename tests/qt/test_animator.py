@@ -16,6 +16,8 @@ from conftest import Clock
 from morphwheel.core.catalog import SlotPos
 from morphwheel.core.geometry import MoreArc
 from morphwheel.core.gesture import HideReason
+from morphwheel.ui.motion import APPEAR, HOVER, settle_ms
+from morphwheel.ui.motion import ARC as ARC_SPRING
 from morphwheel.ui.theme import FAST_MS, FASTER_MS
 from morphwheel.ui.wheel.animator import APPEAR_SCALE, SHRINK_SCALE, Track, WheelAnimator
 
@@ -55,17 +57,21 @@ def test_track_clamps_outside_its_span_and_eases_inside() -> None:
 # --------------------------------------------------------------------------- appear and labels
 
 
-def test_appear_scales_from_94_percent_and_fades_in_over_167_ms(anim: WheelAnimator) -> None:
+def test_appear_fades_in_over_167_ms_and_springs_from_94_percent(anim: WheelAnimator) -> None:
+    """RD-48: the scale pops a little past 1 and settles; the fade is the fixed 167 ms."""
     anim.appear(T0)
     f0 = anim.frame(T0)
     assert (f0.opacity, f0.scale, f0.labels) == (0.0, APPEAR_SCALE, 0.0)
-    mid = anim.frame(T0 + 80 * MS)
+    mid = anim.frame(T0 + 60 * MS)
     assert 0.0 < mid.opacity < 1.0
-    assert APPEAR_SCALE < mid.scale < 1.0
-    end = anim.frame(T0 + FAST_MS * MS)
-    assert (end.opacity, end.scale) == (1.0, 1.0)
+    assert mid.scale > APPEAR_SCALE
+    assert anim.frame(T0 + FAST_MS * MS).opacity == 1.0
+    scales = [anim.frame(T0 + t * MS).scale for t in range(0, 700, 4)]
+    assert 1.0 < max(scales) < 1.03  # the pop: under 3 %, and the floor never scales (C2)
+    settle = T0 + settle_ms(APPEAR) * MS
+    assert anim.frame(settle).scale == 1.0
     assert anim.active(T0 + 100 * MS)
-    assert not anim.active(T0 + FAST_MS * MS)
+    assert not anim.active(settle)  # it ends: the frame timer stops
 
 
 def test_labels_crossfade_once_per_appearance(anim: WheelAnimator) -> None:
@@ -83,23 +89,31 @@ def test_labels_crossfade_once_per_appearance(anim: WheelAnimator) -> None:
 # --------------------------------------------------------------------------- hover, More, halo
 
 
-def test_hover_bulges_in_83_ms_and_out_in_167_ms(anim: WheelAnimator) -> None:
+def test_hover_springs_in_and_out_and_turns_without_a_jolt(anim: WheelAnimator) -> None:
+    """RD-48: a spring per slot; switching slots mid-way keeps the current value and speed."""
+    settle = settle_ms(HOVER) * MS
     anim.appear(T0)
     anim.hover(SlotPos.N, None, T0)
     assert anim.frame(T0).bulge[SlotPos.N] == 0.0
-    assert anim.frame(T0 + FASTER_MS * MS).bulge[SlotPos.N] == 1.0
-    anim.hover(SlotPos.NE, None, T0 + 100 * MS)  # switch: N retracts, NE rises
-    at_160 = anim.frame(T0 + 160 * MS)
-    assert 0.0 < at_160.bulge[SlotPos.N] < 1.0
-    assert at_160.bulge[SlotPos.NE] < 1.0
-    assert anim.frame(T0 + (100 + FASTER_MS) * MS).bulge[SlotPos.NE] == 1.0
-    assert anim.frame(T0 + (100 + FAST_MS) * MS).bulge[SlotPos.N] == 0.0
-    anim.hover(None, None, T0 + 300 * MS)
-    anim.hover(None, None, T0 + 600 * MS)  # finished retractions are dropped from the frame
-    assert anim.frame(T0 + 600 * MS).bulge == {}
-    anim.hover(SlotPos.N, None, T0 + 700 * MS)
-    anim.hover(SlotPos.N, None, T0 + 710 * MS)  # the same slot again: the track is not restarted
-    assert anim.frame(T0 + (700 + FASTER_MS) * MS).bulge[SlotPos.N] == 1.0
+    assert anim.frame(T0 + 120 * MS).bulge[SlotPos.N] > 0.9  # quick to stand proud
+    assert max(anim.frame(T0 + t * MS).bulge[SlotPos.N] for t in range(0, 400, 4)) > 1.0
+    before = anim.frame(T0 + 60 * MS - 1).bulge[SlotPos.N]
+    anim.hover(SlotPos.NE, None, T0 + 60 * MS)  # switch mid-rise: N retracts, NE rises
+    assert anim.frame(T0 + 60 * MS).bulge[SlotPos.N] == pytest.approx(before, abs=0.01)
+    after = anim.frame(T0 + 68 * MS).bulge[SlotPos.N]
+    assert after >= before - 0.02  # still carried by its speed: no snap back
+    for t in range(60, 60 + settle // MS, 4):  # a retracting slot never shrinks below rest
+        assert anim.frame(T0 + t * MS).bulge[SlotPos.N] >= 0.0
+    assert anim.frame(T0 + 60 * MS + settle).bulge[SlotPos.NE] == 1.0
+    # Retargeted while moving, N settles a little later than a spring from rest, but it ends.
+    assert anim.frame(T0 + 60 * MS + 2 * settle).bulge[SlotPos.N] == 0.0
+    assert not anim.active(T0 + 60 * MS + 2 * settle)
+    anim.hover(None, None, T0 + 1000 * MS)
+    anim.hover(None, None, T0 + 2000 * MS)  # finished retractions are dropped from the frame
+    assert anim.frame(T0 + 2000 * MS).bulge == {}
+    anim.hover(SlotPos.N, None, T0 + 3000 * MS)
+    anim.hover(SlotPos.N, None, T0 + 3010 * MS)  # the same slot again: not restarted
+    assert anim.frame(T0 + 3000 * MS + settle).bulge[SlotPos.N] == 1.0
 
 
 def test_more_arc_grows_shrinks_keeps_its_shape_and_retracts_its_items(
@@ -110,18 +124,19 @@ def test_more_arc_grows_shrinks_keeps_its_shape_and_retracts_its_items(
     anim.more(ARC, T0)
     assert anim.frame(T0).more_arc == 0.0
     assert anim.frame(T0).arc == ARC
-    assert anim.frame(T0 + FAST_MS * MS).more_arc == 1.0
-    anim.hover(None, 1, T0 + 200 * MS)
-    assert anim.frame(T0 + 300 * MS).item_bulge[1] == 1.0
-    anim.more(None, T0 + 300 * MS)
-    at_350 = anim.frame(T0 + 350 * MS)
-    assert 0.0 < at_350.more_arc < 1.0
-    assert at_350.arc == ARC  # the shrinking arc is still drawn where it was
-    assert 0.0 < at_350.item_bulge[1] < 1.0
-    end = anim.frame(T0 + (300 + FAST_MS) * MS)
+    arc_settle = settle_ms(ARC_SPRING)
+    assert anim.frame(T0 + arc_settle * MS).more_arc == 1.0
+    anim.hover(None, 1, T0 + 600 * MS)
+    assert anim.frame(T0 + 1100 * MS).item_bulge[1] == 1.0
+    anim.more(None, T0 + 1100 * MS)
+    soon = anim.frame(T0 + 1160 * MS)
+    assert 0.0 < soon.more_arc < 1.0
+    assert soon.arc == ARC  # the shrinking arc is still drawn where it was
+    assert 0.0 < soon.item_bulge[1] < 1.0
+    end = anim.frame(T0 + (1100 + max(arc_settle, settle_ms(HOVER))) * MS)
     assert (end.more_arc, end.item_bulge[1]) == (0.0, 0.0)
-    anim.appear(T0 + 1000 * MS)
-    assert anim.frame(T0 + 1000 * MS).arc is None
+    anim.appear(T0 + 3000 * MS)
+    assert anim.frame(T0 + 3000 * MS).arc is None
 
 
 def test_halo_edge_fades_in_83_ms(anim: WheelAnimator) -> None:
@@ -301,3 +316,20 @@ def test_the_backstop_hides_when_frames_stop_advancing(qtbot: QtBot, clock: Cloc
     anim.reset()  # cancelled: the backstop must not fire for it
     qtbot.wait(FASTER_MS + 150)
     assert seen == [token]
+
+
+def test_a_wheel_shown_right_after_a_drop_never_dips_below_where_it_was(
+    anim: WheelAnimator,
+) -> None:
+    """Review: an eased Track's slope is steep at its start; a spring that took it as its speed
+    sank to 0.85 when the wheel reopened at the start of a drop's shrink."""
+    from morphwheel.core.gesture import HideReason
+
+    anim.appear(T0)
+    settled = T0 + 1000 * MS
+    anim.dismiss(HideReason.DROPPED, settled, SlotPos.N)
+    reopen = settled + (FASTER_MS + 1) * MS  # 1 ms into the shrink
+    start = anim.frame(reopen).scale
+    anim.appear(reopen)
+    lowest = min(anim.frame(reopen + t * MS).scale for t in range(0, 600, 2))
+    assert lowest >= start - 0.005

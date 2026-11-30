@@ -9,6 +9,7 @@ drawn in every render here, so the floor and fade checks cover them too.
 
 from __future__ import annotations
 
+import itertools
 import logging
 import statistics
 import sys
@@ -16,8 +17,8 @@ import time
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSize
-from PySide6.QtGui import QColor, QImage, QPainter, QPalette
+from PySide6.QtCore import QPointF, QSize
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPalette
 
 from morphwheel.core.catalog import Catalog, SlotPos
 from morphwheel.core.formats import FormatId
@@ -455,3 +456,30 @@ def test_a_pdf_target_in_the_more_arc_carries_its_icon() -> None:
     for index, glyph in enumerate(glyphs):
         differs = _ink_differs(with_icons, without, view.more_arc.item_angle(index), mid, half=14)
         assert (differs > 20) is (glyph is not None), index
+
+
+def test_a_growing_arc_rounds_its_corners_gradually() -> None:
+    """Review: below twice the corner radius the item fell back to sharp corners, then jumped to
+    fully rounded: about 4 % of its area in one frame, on every open and close."""
+    from morphwheel.ui.wheel.renderer import _rounded_sector, _sector
+
+    def area(path: QPainterPath) -> float:
+        poly = path.toFillPolygon()
+        pts = [(poly.at(i).x(), poly.at(i).y()) for i in range(poly.size())]
+        return (
+            abs(
+                sum(
+                    x0 * y1 - x1 * y0
+                    for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1], strict=True)
+                )
+            )
+            / 2
+        )
+
+    c = QPointF(300, 300)
+    ratios = []
+    for step in range(1, 60):
+        outer = 150 + step * 0.5
+        sharp = area(_sector(c, 150, outer, 0, 27))
+        ratios.append(area(_rounded_sector(c, 150, outer, 0, 27, 6.0)) / sharp)
+    assert max(abs(b - a) for a, b in itertools.pairwise(ratios)) < 0.03

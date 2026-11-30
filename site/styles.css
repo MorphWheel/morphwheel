@@ -525,7 +525,7 @@ h1 {
   height: 100%;
 }
 
-/* The toast: 360 by 91, bottom right */
+/* The toast: 360 by 112, bottom right */
 .toast {
   position: absolute;
   right: calc(var(--u) * 24);

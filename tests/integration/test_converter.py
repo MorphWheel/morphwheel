@@ -181,3 +181,46 @@ def test_heic_converts_when_the_engine_is_present(images: Mapping[str, Path]) ->
     with Image.open(run(images, "photo.heic", "jpeg")) as im:
         assert im.format == "JPEG"
         assert im.size == (64, 48)
+
+
+# --------------------------------------------------------------------------- deep images
+def _deep(tmp_path: Path, name: str, mode: str, value: float) -> dict[str, Path]:
+    """A 64 px single-band image of ``mode``: the left half ``value``, the right half 0."""
+    im = Image.new(mode, (64, 64), 0)
+    im.paste(Image.new(mode, (32, 64), value), (0, 0))  # a bare number doesn't paste in I;16
+    path = tmp_path / name
+    im.save(path)
+    return {name: path}
+
+
+@pytest.mark.parametrize("target", ["jpeg", "webp", "avif", "ico", "pdf"])
+@pytest.mark.parametrize(
+    ("name", "mode", "value"),
+    [("scan16.tiff", "I;16", 32768), ("scan16.png", "I;16", 32768), ("float.tiff", "F", 0.5)],
+)
+def test_deep_grey_images_are_scaled_not_clipped(
+    tmp_path: Path, name: str, mode: str, value: float, target: str
+) -> None:
+    """A 16-bit mid-grey came out pure white, a float one black (audit 2026-11-30)."""
+    out = run(_deep(tmp_path, name, mode, value), name, target)
+    if target == "pdf":
+        assert out.stat().st_size > 0
+        return
+    with Image.open(out) as result:
+        grey = result.convert("L")
+        assert 118 <= grey.getpixel((8, 32)) <= 138  # mid-grey: not 255, not 0
+        assert grey.getpixel((56, 32)) <= 10  # and the black half stays black
+
+
+def test_a_sixteen_bit_png_stays_sixteen_bit(tmp_path: Path) -> None:
+    out = run(_deep(tmp_path, "scan16.tiff", "I;16", 32768), "scan16.tiff", "png")
+    with Image.open(out) as result:
+        assert result.mode in ("I;16", "I")
+        assert result.getpixel((8, 32)) == 32768
+
+
+def test_a_wide_float_image_is_stretched_over_its_range(tmp_path: Path) -> None:
+    out = run(_deep(tmp_path, "hdr.tiff", "F", 1000.0), "hdr.tiff", "png")
+    with Image.open(out) as result:
+        assert result.convert("L").getpixel((8, 32)) == 255
+        assert result.convert("L").getpixel((56, 32)) == 0

@@ -484,7 +484,18 @@ class WheelWindow(QWidget):
             return HubText(self.tr("Can't read this drag"))
         if kind is HubKind.FILES:
             if hub.file_count == 1 and self._files:
-                return HubText(self._files[0].path.name, self._files_text(1))
+                # The name on top without its extension, which moves to the second line: the hub
+                # is narrow, and "holi….png" spends it on the part nobody needs (RD-48).
+                # Only a known image extension is split off: "Dr. Smith report" or
+                # "Meeting 2026.11.29" keep their dots (review, 2026-11-29).
+                info = self._files[0]
+                path = info.path
+                fmt = path.suffix.lstrip(".").upper()
+                if info.format is None or info.is_dir or not path.stem or not fmt:
+                    return HubText(path.name, self._files_text(1))
+                template = self.tr("%1 · %2")  # %2 first: a %1 in the format can't be replaced
+                line = template.replace("%2", self._files_text(1)).replace("%1", fmt)
+                return HubText(path.stem, line)
             return HubText(self._files_text(hub.file_count))
         if kind is HubKind.TARGET and hub.target is not None:
             bottom = self._files_text(hub.file_count)

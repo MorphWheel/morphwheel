@@ -39,11 +39,20 @@ Rules:
   and the quieter description text are painted from the palette and follow a Light/Dark switch;
   under High Contrast the cards take the system colours with a 2 px outline and the text is full
   strength. Each page scrolls when the window is shorter than it.
+- **Glass (RD-52):** where Windows draws it (``Glass.available``), the window is Mica: it
+  paints no background of its own (the sidebar and the pages are see-through) and its cards take
+  Windows 11's card fill over the Mica (``GLASS_CARD``). If Windows refuses, it paints the
+  window colour itself, exactly as without glass. A Light/Dark switch re-tells Windows the
+  scheme. Never under High Contrast.
+- **Appearance (RD-48):** *Theme* and *Animations* (each *Follow Windows* first, the default)
+  write like any other control; the app applies them, so this window turns Light or Dark
+  with the rest at once.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Literal
 
@@ -57,6 +66,7 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
     QUrl,
+    QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import (
@@ -76,17 +86,15 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
-    QButtonGroup,
-    QCheckBox,
     QComboBox,
     QFrame,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QLayout,
     QListWidget,
     QListWidgetItem,
     QPushButton,
-    QRadioButton,
     QScrollArea,
     QSizePolicy,
     QSlider,
@@ -102,18 +110,25 @@ from morphwheel.i18n import QT_TRANSLATE_NOOP, translate
 from morphwheel.plugins.discovery import BrokenKind, BrokenPlugin
 from morphwheel.plugins.registry import PluginEntry, Registry
 from morphwheel.settings.model import (
+    ANIMATIONS,
     LONGEST_SIDE_RANGE,
     QUALITY_RANGE,
+    THEMES,
     TRIGGER_KEYS,
     WHEEL_SIZES,
+    AnimationsChoice,
     Settings,
+    ThemeChoice,
     WheelSize,
 )
 from morphwheel.settings.store import SettingsStore
+from morphwheel.ui.controls import Segmented, SizePreview, Toggle
 from morphwheel.ui.dialogs import bring_to_front
 from morphwheel.ui.icon import render_app_icon
+from morphwheel.ui.motion import PAGE, easing
 from morphwheel.ui.symbols import SYMBOL_PX, Symbol, symbol_icon
 from morphwheel.ui.text import trigger_key_label
+from morphwheel.ui.theme import NO_GLASS, Glass, Scheme, luminance, readable_fill
 
 log = logging.getLogger("morphwheel.ui.settings")
 
@@ -135,6 +150,9 @@ HEADING_SCALE = 1.8
 CONTROL_MIN_WIDTH = 180
 WIDE_TITLE_WIDTH = 140  # a slider row's name column, so the sliders line up
 ABOUT_ICON_PX = 56
+PAGE_RISE_PX = 16  # a page's entrance (RD-48)
+GLASS_CARD = {True: QColor(255, 255, 255, 13), False: QColor(255, 255, 255, 179)}  # dark/light
+GLASS_PROPERTY = "morphwheel_glass"  # on the window: its cards read it
 PAGE_SYMBOLS = (Symbol.GENERAL, Symbol.CONVERSION, Symbol.PLUGINS, Symbol.ABOUT)  # as ``PAGES``
 
 
@@ -244,6 +262,9 @@ class _Card(QFrame):
             pen = QPen(palette.color(QPalette.ColorRole.WindowText), 2)
         else:
             fill = palette.color(QPalette.ColorRole.Base)
+            if self.window().property(GLASS_PROPERTY):  # Windows 11's card fill over Mica
+                window = self.window().palette().color(QPalette.ColorRole.Window)
+                fill = GLASS_CARD[luminance(window) < 0.5]
             line = QColor(palette.color(QPalette.ColorRole.WindowText))
             line.setAlphaF(OUTLINE_ALPHA)
             pen = QPen(line, 1)
@@ -297,6 +318,8 @@ class _SettingRow(QWidget):
             self.description.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.description.setVisible(bool(description))
         names.addWidget(self.description)
+        if not control.accessibleName():  # a switch or a picker is named by its row
+            control.setAccessibleName(title)
         if wide:
             row.addLayout(names, 0)
             row.addWidget(control, 1)
@@ -371,9 +394,20 @@ def _titled(title: str, content: QWidget) -> QWidget:
     return page
 
 
+class _PageArea(QScrollArea):
+    """A page's scroll area. A scroll area fills itself with the window colour as it handles its
+    paint event (``event``, not ``paintEvent``; whatever ``autoFillBackground`` says: measured
+    2026-11-29), so over Mica its own paint is skipped; the viewport and the page paint as ever."""
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Paint and self.window().property(GLASS_PROPERTY):
+            return True
+        return super().event(event)
+
+
 def _scrolled(page: QWidget) -> QScrollArea:
     """A page scrolls when the window is shorter than it; the window's colour shows through."""
-    area = QScrollArea()
+    area = _PageArea()
     area.setWidgetResizable(True)
     area.setFrameShape(QFrame.Shape.NoFrame)
     area.setWidget(page)
@@ -396,10 +430,21 @@ class SettingsWindow(QWidget):
         *,
         version: str,
         repository_url: str,
+        motion_enabled: Callable[[], bool] = lambda: False,
+        glass: Glass = NO_GLASS,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent, Qt.WindowType.Window)
+        self._glass = glass
+        # Translucent before the native window exists, so Mica can show; painted solid by
+        # ``paintEvent`` unless Windows takes the glass (RD-52).
+        self._translucent = glass.available() and not _high_contrast()
+        if self._translucent:
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.glass_on = False
         self._store = store
+        self._motion_enabled = motion_enabled  # the app's switch (RD-48), read at each change
+        self._entrance: QVariantAnimation | None = None
         self._pending_error: str | None = None
         self._heic_state: HeicState = "missing"
         self.setWindowTitle(translate("Settings", "Morphwheel Settings"))
@@ -423,7 +468,7 @@ class SettingsWindow(QWidget):
             self.sidebar.addItem(label)
             self.pages.addWidget(_scrolled(_titled(label, content)))
         self._paint_symbols()
-        self.sidebar.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self.sidebar.currentRowChanged.connect(self._show_page)
         self.sidebar.setCurrentRow(0)
 
         self.info_bar = QLabel()
@@ -448,6 +493,47 @@ class SettingsWindow(QWidget):
         store.save_failed.connect(self._on_save_failed)
         self._load(store.settings)
         self._draw_bar()
+        if self._translucent:
+            self._take_glass()
+
+    # ----------------------------------------------------------------- glass (RD-52)
+    def _dark(self) -> bool:
+        return luminance(self.palette().color(QPalette.ColorRole.Window)) < 0.5
+
+    def _take_glass(self) -> None:
+        self.glass_on = self._glass.apply(int(self.winId()), "mica", self._dark())
+        self.setProperty(GLASS_PROPERTY, self.glass_on)
+        if not self.glass_on:
+            return
+        for widget in self._see_through():
+            widget.setAutoFillBackground(False)  # the Mica shows through
+
+    def _see_through(self) -> list[QWidget]:
+        """The viewports that fill by default (the sidebar's and the pages'), which glass
+        clears. The pages and their scroll areas don't fill on their own."""
+        out: list[QWidget | None] = [self.sidebar.viewport()]
+        for i in range(self.pages.count()):
+            area = self.pages.widget(i)
+            if isinstance(area, QScrollArea):
+                out.append(area.viewport())
+        return [w for w in out if w is not None]
+
+    def _drop_glass(self) -> None:
+        """High Contrast came on while the window was open: no Mica, the system colours, solid
+        (the window stays translucent, so ``paintEvent`` paints the Window colour itself)."""
+        self._glass.clear(int(self.winId()))
+        self.glass_on = False
+        self.setProperty(GLASS_PROPERTY, False)
+        for widget in self._see_through():
+            widget.setAutoFillBackground(True)
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        """Only a translucent window paints here: solid when Windows didn't take the glass."""
+        if self._translucent and not self.glass_on:
+            p = QPainter(self)
+            p.fillRect(self.rect(), self.palette().color(QPalette.ColorRole.Window))
+            p.end()
 
     # ----------------------------------------------------------------- pages
     def _build_general(self) -> QWidget:
@@ -469,16 +555,18 @@ class SettingsWindow(QWidget):
         sizes = QWidget()
         sizes_row = QHBoxLayout(sizes)
         sizes_row.setContentsMargins(0, 0, 0, 0)
-        self.wheel_size = QButtonGroup(self)
+        sizes_row.setSpacing(16)
         labels = {
             "S": translate("Settings", "Small"),
             "M": translate("Settings", "Medium"),
             "L": translate("Settings", "Large"),
         }
-        for index, size in enumerate(WHEEL_SIZES):
-            button = QRadioButton(labels[size])
-            self.wheel_size.addButton(button, index)
-            sizes_row.addWidget(button)
+        self.size_preview = SizePreview()  # RD-48: the wheel itself, at the size chosen
+        self.size_picker = Segmented([labels[s] for s in WHEEL_SIZES], self._motion_enabled)
+        self.wheel_size = self.size_picker.group
+        self.size_picker.setAccessibleName(translate("Settings", "Wheel size"))
+        sizes_row.addWidget(self.size_preview, 0, Qt.AlignmentFlag.AlignVCenter)
+        sizes_row.addWidget(self.size_picker, 0, Qt.AlignmentFlag.AlignVCenter)
         self.wheel_size.buttonClicked.connect(self._on_wheel_size)  # one emission, user only
         card.add_row(
             _SettingRow(
@@ -488,9 +576,8 @@ class SettingsWindow(QWidget):
             )
         )
 
-        self.start_with_windows = QCheckBox(
-            translate("Settings", "Start Morphwheel when I sign in")
-        )
+        on, off = translate("Settings", "On"), translate("Settings", "Off")
+        self.start_with_windows = Toggle(on, off, self._motion_enabled)
         self.start_with_windows.clicked.connect(self._on_start_with_windows)
         card.add_row(
             _SettingRow(
@@ -499,15 +586,15 @@ class SettingsWindow(QWidget):
                 self.start_with_windows,
             )
         )
-        self.check_for_updates = QCheckBox(translate("Settings", "Check once a day"))
+        self.check_for_updates = Toggle(on, off, self._motion_enabled)
         self.check_for_updates.clicked.connect(self._on_check_for_updates)
         card.add_row(
             _SettingRow(
                 translate("Settings", "Updates"),
                 translate(
                     "Settings",
-                    "Morphwheel asks GitHub whether a newer version is out. It sends nothing "
-                    "about you or your files.",
+                    "Once a day, Morphwheel asks GitHub whether a newer version is out. It "
+                    "sends nothing about you or your files.",
                 ),
                 self.check_for_updates,
             )
@@ -522,6 +609,45 @@ class SettingsWindow(QWidget):
             )
         )
         column.addWidget(tip)
+
+        column.addWidget(_section(translate("Settings", "Appearance")))
+        appearance = _Card()
+        follow = translate("Settings", "Follow Windows")
+        theme_labels: dict[ThemeChoice, str] = {
+            "system": follow,
+            "light": translate("Settings", "Light"),
+            "dark": translate("Settings", "Dark"),
+        }
+        self.theme = QComboBox()
+        self.theme.addItems([theme_labels[t] for t in THEMES])  # before connect
+        self.theme.activated.connect(self._on_theme)  # user picks only
+        self.theme.setMinimumWidth(CONTROL_MIN_WIDTH)
+        appearance.add_row(
+            _SettingRow(
+                translate("Settings", "Theme"),
+                translate("Settings", "For the wheel, notifications and this window."),
+                self.theme,
+            )
+        )
+        animation_labels: dict[AnimationsChoice, str] = {
+            "system": follow,
+            "on": translate("Settings", "On"),
+            "off": translate("Settings", "Off"),
+        }
+        self.animations = QComboBox()
+        self.animations.addItems([animation_labels[a] for a in ANIMATIONS])
+        self.animations.activated.connect(self._on_animations)
+        self.animations.setMinimumWidth(CONTROL_MIN_WIDTH)
+        appearance.add_row(
+            _SettingRow(
+                translate("Settings", "Animations"),
+                translate(
+                    "Settings", "Windows turns them off over Remote Desktop. On shows them anyway."
+                ),
+                self.animations,
+            )
+        )
+        column.addWidget(appearance)
         column.addStretch(1)
         return page
 
@@ -711,14 +837,16 @@ class SettingsWindow(QWidget):
         )
         blurb.setWordWrap(True)
         card.add_widget(blurb)
-        self.links = QLabel(
+        self._links_html = (
             translate(
                 "Settings", '<a href="%1">Project page</a> · <a href="%2">Report a problem</a>'
             )
             .replace("%1", repository_url)
             .replace("%2", repository_url.rstrip("/") + "/issues")
         )
+        self.links = QLabel()
         self.links.setTextFormat(Qt.TextFormat.RichText)  # our own text, never a file name
+        self._style_links()
         self.links.setOpenExternalLinks(True)
         card.add_widget(self.links)
         column.addWidget(card)
@@ -776,7 +904,26 @@ class SettingsWindow(QWidget):
             self._paint_symbols()  # the icons follow the text…
             for quiet in self.findChildren(_Quiet):
                 quiet.tint()  # …and so do the descriptions, which hold a palette of their own
+            if hasattr(self, "links"):
+                self._style_links()
+            if getattr(self, "glass_on", False):
+                if _high_contrast():
+                    self._drop_glass()  # never glass under High Contrast (RD-52)
+                else:
+                    self._glass.set_dark(int(self.winId()), self._dark())  # the Mica's scheme
         super().changeEvent(event)
+
+    def _style_links(self) -> None:
+        """Windows 11's hyperlinks: the accent, no underline, readable on the card (RD-48); the
+        system's link colour, underlined, under High Contrast."""
+        palette = QGuiApplication.palette()
+        if _high_contrast():
+            style = f"color: {palette.color(QPalette.ColorRole.Link).name()};"
+        else:
+            card = palette.color(QPalette.ColorRole.Base)
+            accent = readable_fill(palette.color(QPalette.ColorRole.Accent), card, Scheme.LIGHT)
+            style = f"color: {accent.name()}; text-decoration: none;"
+        self.links.setText(self._links_html.replace("<a ", f'<a style="{style}" '))
 
     # ----------------------------------------------------------------- navigation
     @property
@@ -785,6 +932,57 @@ class SettingsWindow(QWidget):
 
     def select_page(self, name: str) -> None:
         self.sidebar.setCurrentRow(PAGES.index(name))
+
+    def _show_page(self, index: int) -> None:
+        """Switch pages; with motion, the new one fades in rising 16 px (Windows 11's page
+        entrance, ``motion.PAGE``). The effect is removed at the end, so the page paints as
+        it always does; a switch mid-entrance finishes the old one first."""
+        self._end_entrance()
+        self.pages.setCurrentIndex(index)
+        page = self.pages.currentWidget()
+        if page is None or not self._motion_enabled() or not self.isVisible():
+            return
+        effect = QGraphicsOpacityEffect(page)
+        effect.setOpacity(0.0)
+        page.setGraphicsEffect(effect)
+        curve, ms = easing(PAGE)
+        entrance = QVariantAnimation(self)
+        entrance.setStartValue(0.0)
+        entrance.setEndValue(1.0)
+        entrance.setEasingCurve(curve)
+        entrance.setDuration(ms)
+        entrance.valueChanged.connect(self._on_entrance)
+        entrance.finished.connect(self._end_entrance)
+        self._entrance = entrance
+        self._on_entrance(0.0)
+        entrance.start()
+
+    @property
+    def entering(self) -> bool:
+        return self._entrance is not None
+
+    def _on_entrance(self, value: object) -> None:
+        page = self.pages.currentWidget()
+        if page is None or not isinstance(value, (int, float)):
+            return
+        effect = page.graphicsEffect()
+        if isinstance(effect, QGraphicsOpacityEffect):
+            effect.setOpacity(min(1.0, max(0.0, float(value))))
+        page.move(0, round(PAGE_RISE_PX * (1.0 - float(value))))
+
+    def _end_entrance(self) -> None:
+        entrance, self._entrance = self._entrance, None
+        if entrance is not None:
+            entrance.stop()
+            entrance.deleteLater()
+        for i in range(self.pages.count()):
+            page = self.pages.widget(i)
+            if page is None:
+                continue
+            if page.graphicsEffect() is not None:
+                page.setGraphicsEffect(None)  # type: ignore[arg-type]  # painted as before
+            if page.pos().y() != 0:
+                page.move(0, 0)
 
     def open_and_raise(self) -> None:
         """Show, or bring the one window back: it may be hidden, minimized or behind others."""
@@ -959,6 +1157,9 @@ class SettingsWindow(QWidget):
         button = self.wheel_size.button(WHEEL_SIZES.index(settings.wheel_size))
         if button is not None:
             button.setChecked(True)
+        self.size_preview.set_wheel_size(settings.wheel_size)
+        self.theme.setCurrentIndex(THEMES.index(settings.theme))
+        self.animations.setCurrentIndex(ANIMATIONS.index(settings.animations))
         self.start_with_windows.setChecked(settings.start_with_windows)
         self.check_for_updates.setChecked(settings.updates.check)
         self.jpeg_quality.set_value(settings.quality.jpeg)
@@ -1002,6 +1203,12 @@ class SettingsWindow(QWidget):
     def _on_wheel_size(self, button: QAbstractButton) -> None:
         size: WheelSize = WHEEL_SIZES[self.wheel_size.id(button)]
         self._store.update(wheel_size=size)
+
+    def _on_theme(self, index: int) -> None:
+        self._store.update(theme=THEMES[index])
+
+    def _on_animations(self, index: int) -> None:
+        self._store.update(animations=ANIMATIONS[index])
 
     def _on_start_with_windows(self, checked: bool) -> None:
         self._store.update(start_with_windows=checked)

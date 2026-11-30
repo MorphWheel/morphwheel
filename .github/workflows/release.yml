@@ -73,6 +73,20 @@ jobs:
       - name: Install the dev extra
         run: python -m pip install -e ".[dev]"
 
+      # A release is never built from code that fails its own gates: a tag can point at a
+      # commit CI hasn't finished on (or was pushed without waiting for it).
+      - name: Gates (lint, format, types, import contracts, tests)
+        run: |
+          ruff check .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ruff format --check .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          mypy
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          lint-imports
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pytest -q
+
       - name: No pillow-heif in the build environment (A6)
         run: python -c "import importlib.util, sys; sys.exit(1 if importlib.util.find_spec('pillow_heif') else 0)"
 

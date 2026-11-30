@@ -8,8 +8,8 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QImage, QPalette
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt
+from PySide6.QtGui import QColor, QImage, QPalette, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 from pytestqt.qtbot import QtBot
@@ -31,6 +31,7 @@ from morphwheel.ui.settings_window import (
     _Card,
     _SettingRow,
 )
+from morphwheel.ui.theme import Glass
 
 pytestmark = pytest.mark.usefixtures("qapp")
 
@@ -38,6 +39,8 @@ URL = "https://example.invalid/morphwheel"
 CHANGED = Settings(
     trigger_key="ctrl",
     wheel_size="L",
+    theme="dark",
+    animations="on",
     start_with_windows=True,
     quality=Quality(jpeg=55, webp=65, avif=75),
     compress=Compress(longest_side=1600, quality=60),
@@ -81,6 +84,8 @@ def test_the_controls_show_the_store(window: SettingsWindow) -> None:
     assert window.page == "general"
     assert window.trigger_key.currentText() == "Ctrl"
     assert window.wheel_size.checkedId() == 2  # L
+    assert window.theme.currentText() == "Dark"  # RD-48
+    assert window.animations.currentText() == "On"
     assert window.start_with_windows.isChecked()
     assert window.jpeg_quality.value == 55
     assert window.jpeg_quality.value_label.text() == "55"
@@ -93,6 +98,14 @@ def test_the_controls_show_the_store(window: SettingsWindow) -> None:
     assert URL in window.links.text()
     window.select_page("about")
     assert window.page == "about"
+
+
+def test_appearance_offers_follow_windows_first(window: SettingsWindow) -> None:
+    """RD-48: the default is the first item of each, in the model's order."""
+    themes = [window.theme.itemText(i) for i in range(window.theme.count())]
+    animations = [window.animations.itemText(i) for i in range(window.animations.count())]
+    assert themes == ["Follow Windows", "Light", "Dark"]
+    assert animations == ["Follow Windows", "On", "Off"]
 
 
 def test_each_control_writes_its_field_once(
@@ -108,7 +121,11 @@ def test_each_control_writes_its_field_once(
     window.longest_side.setValue(2000)
     window.longest_side.editingFinished.emit()
     assert store.settings.compress == Compress(longest_side=2000, quality=60)
-    assert len(saves) == 4
+    window.theme.activated.emit(1)  # Light
+    assert store.settings.theme == "light"
+    window.animations.activated.emit(0)  # Follow Windows
+    assert store.settings.animations == "system"
+    assert len(saves) == 6
     on_disk = load_settings(store.path).settings
     assert on_disk == store.settings
     assert on_disk.quality == CHANGED.quality  # untouched fields survive
@@ -151,9 +168,17 @@ def test_a_change_from_elsewhere_refreshes_without_writing(
     assert window.jpeg_quality.value == 55
     window.open_and_raise()
     assert window.jpeg_quality.value == 1  # …the show catches up
-    store.update(trigger_key="ctrl+shift", wheel_size="M", quality=Quality(10, 20, 30))
+    store.update(
+        trigger_key="ctrl+shift",
+        wheel_size="M",
+        theme="system",
+        animations="off",
+        quality=Quality(10, 20, 30),
+    )
     assert len(saves) == 2  # the two updates; the refreshes wrote nothing
     assert window.trigger_key.currentIndex() == 2
+    assert window.theme.currentIndex() == 0
+    assert window.animations.currentText() == "Off"
     assert window.wheel_size.checkedId() == 1
     assert window.jpeg_quality.value == 10
     assert window.jpeg_quality.value_label.text() == "10"  # the label follows a refresh too
@@ -527,9 +552,8 @@ def test_tab_walks_the_general_page_in_reading_order(window: SettingsWindow) -> 
         assert widget is not None
         QTest.keyClick(widget, Qt.Key.Key_Tab)
         order.append(window.focusWidget())
-    radios = set(window.wheel_size.buttons())
-    assert order[1] in radios
-    assert window.start_with_windows in order[2:]
+    assert order[1] is window.size_picker  # one stop for the three sizes (RD-48)
+    assert order[2] is window.start_with_windows
 
 
 def test_the_about_page_shows_the_icon_the_version_and_the_settings_file(
@@ -548,3 +572,106 @@ def test_the_about_page_shows_the_icon_the_version_and_the_settings_file(
     )
     window.settings_folder_button.click()
     assert [Path(p) for p in opened] == [store.path.parent]
+
+
+def test_a_page_enters_with_motion_and_paints_plainly_after(
+    store: SettingsStore, qtbot: QtBot
+) -> None:
+    """RD-48: the new page fades in rising; at the end no effect is left on it (native painting),
+    and without motion nothing animates."""
+    moving = SettingsWindow(store, version="0.1.0", repository_url=URL, motion_enabled=lambda: True)
+    qtbot.addWidget(moving)
+    moving.show()
+    qtbot.waitExposed(moving)
+    moving.select_page("about")
+    page = moving.pages.currentWidget()
+    assert moving.entering
+    assert page.graphicsEffect() is not None
+    moving.select_page("conversion")  # mid-entrance: the old one is finished first
+    assert page.graphicsEffect() is None
+    qtbot.waitUntil(lambda: not moving.entering, timeout=2000)
+    assert moving.pages.currentWidget().graphicsEffect() is None
+    assert moving.pages.currentWidget().pos().y() == 0
+    still = SettingsWindow(store, version="0.1.0", repository_url=URL)
+    qtbot.addWidget(still)
+    still.show()
+    still.select_page("about")
+    assert not still.entering
+
+
+# --------------------------------------------------------------------------- glass (RD-52)
+@pytest.mark.parametrize("granted", [True, False])
+def test_settings_is_mica_with_cards_over_it_or_solid_when_refused(
+    store: SettingsStore, qtbot: QtBot, granted: bool
+) -> None:
+    asked: list[str] = []
+
+    def apply(hwnd: int, kind: str, dark: bool) -> bool:
+        asked.append(kind)
+        return granted
+
+    window = SettingsWindow(
+        store, version="0.1.0", repository_url=URL, glass=Glass(lambda: True, apply)
+    )
+    qtbot.addWidget(window)
+    assert asked == ["mica"]
+    assert window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    assert window.glass_on is granted
+    window.resize(800, 560)
+    window.show()
+
+    def own_paint(widget: QWidget) -> QImage:
+        """What the widget itself paints (no children, no window background): on screen a
+        translucent window shows the Mica wherever no widget paints."""
+        image = QImage(widget.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(0)
+        widget.render(image, QPoint(0, 0), QRegion(), QWidget.RenderFlag(0))
+        return image
+
+    corner = own_paint(window).pixelColor(window.width() - 3, window.height() - 3)
+    area = window.pages.currentWidget()
+    area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)  # its strip shows
+    area_paint = own_paint(area).pixelColor(area.width() - 3, area.height() - 3)  # its edge
+    if granted:
+        assert corner.alpha() == 0  # the window paints no background: the Mica shows
+        assert area_paint.alpha() == 0  # nor do the pages' scroll areas
+        assert not window.sidebar.viewport().autoFillBackground()
+        assert not area.viewport().autoFillBackground()
+        assert window.property("morphwheel_glass") is True  # the cards take the Mica fill
+    else:
+        assert corner.alpha() == 255  # painted solid, as without glass
+        assert area.viewport().autoFillBackground() or area_paint.alpha() == 255
+
+
+def test_without_glass_nothing_changes(store: SettingsStore, qtbot: QtBot) -> None:
+    window = SettingsWindow(store, version="0.1.0", repository_url=URL)
+    qtbot.addWidget(window)
+    assert not window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    assert not window.glass_on
+
+
+def test_high_contrast_coming_on_drops_the_glass(
+    store: SettingsStore, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review: the window is reused all session; High Contrast turned on while it is open must
+    not leave it see-through (RD-52: never glass under High Contrast)."""
+    cleared: list[int] = []
+    glass = Glass(lambda: True, lambda h, k, d: True, lambda h, d: True, cleared.append)
+    window = SettingsWindow(store, version="0.1.0", repository_url=URL, glass=glass)
+    qtbot.addWidget(window)
+    assert window.glass_on
+    monkeypatch.setattr(settings_window, "_high_contrast", lambda: True)
+    QApplication.sendEvent(window, QEvent(QEvent.Type.PaletteChange))
+    assert cleared
+    assert not window.glass_on
+    assert window.property("morphwheel_glass") is False
+    assert window.sidebar.viewport().autoFillBackground()
+
+
+def test_the_new_controls_are_named_for_screen_readers(window: SettingsWindow) -> None:
+    assert window.start_with_windows.accessibleName() == "Start with Windows"
+    assert window.check_for_updates.accessibleName() == "Updates"
+    assert window.size_picker.accessibleName() == "Wheel size"
+    assert window.size_picker.accessibleDescription() == "Large"  # the fixture's L
+    window.wheel_size.button(0).click()
+    assert window.size_picker.accessibleDescription() == "Small"

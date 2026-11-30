@@ -7,18 +7,23 @@ window's clock is injected, so tests step it and ask for frames deterministicall
 paints the floor on every frame regardless of what the animator says (C2), so the animator can
 only ever change how the wheel *looks*, never what it catches.
 
-Motion table (phase-3 §8):
+Motion table (phase-3 §8, with RD-48's springs for what the pointer drives):
 
-- appear: scale 0.94 → 1 and opacity → 1 in 167 ms, from the current values when a fade is cut
+- appear: opacity → 1 in 167 ms; the scale 0.94 → 1 on a spring (``motion.APPEAR``: a small pop
+  past 1, settled in about half a second), both from the current values when a fade is cut
   short;
 - the plan arrives: labels replace the skeleton in 83 ms, once per appearance;
-- hover: 83 ms in, 167 ms out, one track per slot or arc item;
-- the More arc: grows 167 ms, shrinks 167 ms (items retract with it); the arc as last open is
-  kept here, so the shrink can still draw it;
+- hover: a spring per slot or arc item (``motion.HOVER``), in and out; a hover that moves on
+  mid-way retargets from the current value and speed, so nothing restarts from rest;
+- the More arc: grows and shrinks on a spring (``motion.ARC``; items retract with it); the arc as
+  last open is kept here, so the shrink can still draw it;
+- a spring that swings past its rest (a bulge, the arc) is clamped at 0 in the frame: a slot
+  never shrinks below its resting size, and an arc never turns inside out;
 - the halo edge: 83 ms;
 - dismiss after a drop: the dropped slot flashes 83 ms, then the wheel shrinks to 0.9 and fades
   in 167 ms;
-- any other dismiss: fade in 83 ms.
+- any other dismiss: fade in 83 ms. **Dismissals stay fixed tracks** (RD-48): the hide, C3's
+  exactly-once finish and its backstop, and RD-46's synchronous hide depend on their timing.
 
 Windows' animation switch (C7) is a callable read at every ``appear``: when it is off every
 duration is 0, so each call completes at once and a dismiss finishes synchronously, inside
@@ -35,7 +40,7 @@ from __future__ import annotations
 
 import itertools
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TypeVar
 
@@ -44,6 +49,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from morphwheel.core.catalog import SlotPos
 from morphwheel.core.geometry import MoreArc
 from morphwheel.core.gesture import HideReason
+from morphwheel.ui.motion import APPEAR, ARC, HOVER, Preset, Spring
 from morphwheel.ui.theme import Motion, ease
 from morphwheel.ui.wheel.renderer import Frame
 
@@ -85,6 +91,16 @@ class Track:
     def done(self, t_ns: int) -> bool:
         return t_ns >= self.end_ns
 
+    def velocity(self, t_ns: int) -> float:
+        """Units per second at ``t_ns`` (what a spring retargeted from here starts with)."""
+        if self.duration_ns <= 0 or t_ns >= self.end_ns or t_ns < self.start_ns:
+            return 0.0
+        h = 1_000_000  # 1 ms
+        return (self.value(t_ns + h) - self.value(t_ns)) / (h / 1e9)
+
+
+Curve = Track | Spring  # both answer value, velocity, done, to_v and end_ns
+
 
 class WheelAnimator(QObject):
     frame_ready = Signal()  # repaint now
@@ -105,12 +121,12 @@ class WheelAnimator(QObject):
         self._clock = clock
         self._real_time = real_time
         self._opacity = Track.still(0.0)
-        self._scale = Track.still(APPEAR_SCALE)
+        self._scale: Curve = Track.still(APPEAR_SCALE)
         self._labels = Track.still(0.0)
-        self._bulge: dict[SlotPos, Track] = {}
-        self._item_bulge: dict[int, Track] = {}
+        self._bulge: dict[SlotPos, Curve] = {}
+        self._item_bulge: dict[int, Curve] = {}
         self._arc_shown: MoreArc | None = None
-        self._arc = Track.still(0.0)
+        self._arc: Curve = Track.still(0.0)
         self._halo_edge = Track.still(0.0)
         self._flash: dict[SlotPos, Track] = {}
         self._dismiss_token = 0
@@ -138,7 +154,7 @@ class WheelAnimator(QObject):
 
     def active(self, t_ns: int) -> bool:
         """True while any track is still moving at ``t_ns``."""
-        tracks = itertools.chain(
+        tracks: Iterable[Curve] = itertools.chain(
             (self._opacity, self._scale, self._labels, self._arc, self._halo_edge),
             self._bulge.values(),
             self._item_bulge.values(),
@@ -151,10 +167,10 @@ class WheelAnimator(QObject):
             opacity=self._opacity.value(t_ns),
             scale=self._scale.value(t_ns),
             labels=self._labels.value(t_ns),
-            bulge={slot: tr.value(t_ns) for slot, tr in self._bulge.items()},
-            item_bulge={index: tr.value(t_ns) for index, tr in self._item_bulge.items()},
+            bulge={slot: max(0.0, tr.value(t_ns)) for slot, tr in self._bulge.items()},
+            item_bulge={i: max(0.0, tr.value(t_ns)) for i, tr in self._item_bulge.items()},
             arc=self._arc_shown,
-            more_arc=self._arc.value(t_ns),
+            more_arc=max(0.0, self._arc.value(t_ns)),
             halo_edge=self._halo_edge.value(t_ns),
             flash={slot: tr.value(t_ns) for slot, tr in self._flash.items()},
         )
@@ -169,7 +185,8 @@ class WheelAnimator(QObject):
         scale = current.scale if opacity > 0.0 else APPEAR_SCALE
         fast = self.motion.fast_ns
         self._opacity = Track(t_ns, opacity, 1.0, fast)
-        self._scale = Track(t_ns, scale, 1.0, fast)
+        moving = self._scale if opacity > 0.0 else None  # a hidden wheel starts from rest
+        self._scale = self._spring(t_ns, moving, scale, 1.0, APPEAR)
         self._labels = Track.still(0.0)
         self._bulge.clear()
         self._item_bulge.clear()
@@ -211,7 +228,7 @@ class WheelAnimator(QObject):
             changed = True
         target = 1.0 if arc is not None else 0.0
         if self._arc.to_v != target:
-            self._arc = Track(t_ns, self._arc.value(t_ns), target, self.motion.fast_ns)
+            self._arc = self._spring(t_ns, self._arc, self._arc.value(t_ns), target, ARC)
             changed = True
         if arc is None:
             for index, track in list(self._item_bulge.items()):
@@ -295,20 +312,33 @@ class WheelAnimator(QObject):
             log.warning("wheel fade-out did not finish on its own; hiding by the backstop timer")
             self._finish(self._dismiss_token)
 
-    def _raise(self, tracks: dict[K, Track], key: K, t_ns: int) -> bool:
-        """Start the key's track toward 1; False when it is already heading there."""
+    def _spring(
+        self, t_ns: int, current: Curve | None, start: float, target: float, preset: Preset
+    ) -> Curve:
+        """A spring from ``start`` toward ``target`` that keeps ``current``'s speed; with
+        animations off, a track that is already there."""
+        if not self.motion.enabled:
+            return Track(t_ns, start, target, 0)
+        # Speed is carried only from a spring: an eased Track's slope is steep at its start
+        # (WinUI's curve), and a wheel shown just after a drop's shrink dipped below 0.9.
+        velocity = current.velocity(t_ns) if isinstance(current, Spring) else 0.0
+        return Spring(t_ns, start, target, preset, velocity)
+
+    def _raise(self, tracks: dict[K, Curve], key: K, t_ns: int) -> bool:
+        """Start the key's spring toward 1; False when it is already heading there."""
         current = tracks.get(key)
         if current is not None and current.to_v >= 1.0:
             return False
         start = current.value(t_ns) if current is not None else 0.0
-        tracks[key] = Track(t_ns, start, 1.0, self.motion.faster_ns)
+        tracks[key] = self._spring(t_ns, current, start, 1.0, HOVER)
         return True
 
-    def _retract(self, tracks: dict[K, Track], key: K, track: Track, t_ns: int) -> bool:
-        """Start the key's track toward 0 (a finished retraction is dropped). False if unchanged."""
+    def _retract(self, tracks: dict[K, Curve], key: K, track: Curve, t_ns: int) -> bool:
+        """Start the key's spring toward 0 (a finished retraction is dropped). False if
+        unchanged."""
         if track.to_v <= 0.0:
             if track.done(t_ns):
                 del tracks[key]
             return False
-        tracks[key] = Track(t_ns, track.value(t_ns), 0.0, self.motion.fast_ns)
+        tracks[key] = self._spring(t_ns, track, track.value(t_ns), 0.0, HOVER)
         return True

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QScreen
 from pytestqt.qtbot import QtBot
 
 from morphwheel.core.errors import ErrorCode
@@ -393,3 +393,34 @@ def test_actions_reach_the_manager_signals_once(qtbot: QtBot, tmp_path: Path) ->
         error.buttons[0].click()
     assert details.args[0].startswith(str(tmp_path / "x.png"))
     manager.dismiss_all()
+
+
+def test_a_removed_monitor_is_forgotten(qtbot: QtBot) -> None:
+    """Unplugged or undocked: the stack's screen, a held toast's and a delayed toast's are
+    dropped, and the stack is placed again on the screen the manager is given."""
+    asked: list[int] = []
+    primary = QGuiApplication.primaryScreen()
+
+    def screen_for() -> QScreen:
+        asked.append(1)
+        return primary
+
+    holding = [False]
+    manager = ToastManager(
+        motion_enabled=lambda: False, screen_for=screen_for, hold=lambda: holding[0]
+    )
+    toast = manager.show(working_toast(3, "JPG"), screen=primary, key="a")
+    assert toast is not None
+    assert manager._screen is primary
+    assert not asked
+    holding[0] = True
+    manager.show(working_toast(1, "PNG"), screen=primary, key="b")
+    manager.show_later(working_toast(1, "PDF"), 60_000, screen=primary, key="c")
+    app = QGuiApplication.instance()
+    assert isinstance(app, QGuiApplication)
+    app.screenRemoved.emit(primary)
+    assert asked == [1]  # the stack was placed again, asking for a screen
+    assert [p.screen for p in manager._held] == [None]
+    assert manager._later["c"][1].screen is None
+    assert toast.isVisible()
+    manager.cancel("c")

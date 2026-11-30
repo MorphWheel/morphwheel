@@ -1,10 +1,12 @@
 """Theme tokens and motion rules for the wheel and the surrounding UI (phase-3 §7 and §8).
 
 The colors are WinUI's tokens, taken from ``Common_themeresources_any.xaml`` and listed in phase-3
-§7. Light or Dark follows the system (``QStyleHints.colorScheme``); the accent is the system accent
-(``QPalette.ColorRole.Accent``), lightened in Dark and darkened in Light the way WinUI uses its
-Light2 and Dark1 variants. In High Contrast (C7) the theme uses the system palette roles only:
-opaque fills, 2 px borders, no shadow and no transparency.
+§7. Light or Dark follows the system (``QStyleHints.colorScheme``), unless the Theme setting
+pins it (RD-48, ``apply_scheme_choice``: Qt's app-wide override, so the native style and
+``detect_scheme`` agree and ``colorSchemeChanged`` tells every surface); the accent is the
+system accent (``QPalette.ColorRole.Accent``), lightened in Dark and darkened in Light the way
+WinUI uses its Light2 and Dark1 variants. In High Contrast (C7) the theme uses the system
+palette roles only: opaque fills, 2 px borders, no shadow and no transparency.
 
 Motion (§8, C7): three WinUI durations and the "0,0,0,1" curve (fast start, slow end). When
 Windows' animations are off, every duration is 0 and only the color changes remain. Whether they
@@ -18,11 +20,14 @@ build a ``Theme`` on every scheme change.
 from __future__ import annotations
 
 import functools
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPalette, QStyleHints
+
+from morphwheel.settings.model import ThemeChoice
 
 # WinUI durations (phase-3 §8), in milliseconds.
 FASTER_MS = 83
@@ -123,6 +128,20 @@ def current_theme(high_contrast: bool, fixed_scheme: Scheme | None = None) -> Th
     return Theme.build(scheme, accent=system_accent(palette), system=palette)
 
 
+def apply_scheme_choice(choice: ThemeChoice, hints: QStyleHints | None = None) -> None:
+    """Pin the app's Light or Dark for every Qt window, or let it follow Windows again (RD-48).
+    Idempotent: Qt signals only a real change (spike 2026-11-29, Qt 6.12), so the app can call it
+    on every settings change. ``hints`` is for tests: offscreen, Qt ignores the override."""
+    if hints is None:
+        hints = QGuiApplication.styleHints()
+    if choice == "light":
+        hints.setColorScheme(Qt.ColorScheme.Light)
+    elif choice == "dark":
+        hints.setColorScheme(Qt.ColorScheme.Dark)
+    else:
+        hints.unsetColorScheme()
+
+
 def detect_scheme(hints: QStyleHints) -> Scheme:
     """The platform's Light or Dark; Unknown means Light (Windows' default). High Contrast is the
     caller's call (``platform.system.high_contrast``), because Qt reports a Light/Dark scheme for
@@ -145,6 +164,23 @@ def accent_for(scheme: Scheme, base: QColor) -> QColor:
     if scheme is Scheme.LIGHT:
         return base.darker(115)
     return QColor(base)
+
+
+def contrast(a: QColor, b: QColor) -> float:
+    """The WCAG contrast ratio, 1 to 21."""
+    hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def readable_fill(fill: QColor, text: QColor, scheme: Scheme, ratio: float = 4.5) -> QColor:
+    """``fill``, darkened (Light) or lightened (Dark) in small steps until ``text`` on it reaches
+    ``ratio`` (WCAG AA for body text): an accent button stays the accent, only readable."""
+    out = QColor(fill)
+    for _ in range(24):
+        if contrast(out, text) >= ratio:
+            break
+        out = out.darker(106) if luminance(text) > 0.5 else out.lighter(106)
+    return out
 
 
 def luminance(color: QColor) -> float:
@@ -205,7 +241,7 @@ def _light_palette(accent_base: QColor) -> Palette:
         critical_bg=QColor("#FDE7E9"),
         success=QColor("#0F7B0F"),
         caution=QColor("#9D5D00"),
-        shadow=QColor(0, 0, 0, 70),
+        shadow=QColor(0, 0, 0, 46),  # lighter than Dark: a grey halo reads as dirt on light
         skeleton=QColor("#1A000000"),
     )
 
@@ -311,6 +347,38 @@ class Motion:
     @property
     def normal_ns(self) -> int:
         return self.ns(NORMAL_MS)
+
+
+def _never() -> bool:
+    return False
+
+
+def _refuse(hwnd: int, kind: str, dark: bool) -> bool:
+    return False
+
+
+def _refuse_dark(hwnd: int, dark: bool) -> bool:
+    return False
+
+
+def _refuse_clear(hwnd: int) -> bool:
+    return False
+
+
+@dataclass(frozen=True)
+class Glass:
+    """The windows' glass (RD-52), injected by the app from ``platform.backdrop``: this package
+    imports no Win32 (P2). ``available`` is asked at each window's creation; ``apply`` gives a
+    native window its Mica or Acrylic and says whether Windows took it (else the window paints
+    solid). The default is no glass anywhere: the tests, and any surface the app doesn't wire."""
+
+    available: Callable[[], bool] = _never
+    apply: Callable[[int, str, bool], bool] = _refuse
+    set_dark: Callable[[int, bool], bool] = _refuse_dark
+    clear: Callable[[int], bool] = _refuse_clear  # glass off again (High Contrast came on)
+
+
+NO_GLASS = Glass()
 
 
 class ThemeWatcher(QObject):

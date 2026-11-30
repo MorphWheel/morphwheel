@@ -27,6 +27,11 @@ Rules:
 - High Contrast (C7): opaque fills, 2 px borders in the system's text color, no shadow.
 - Hover is shown three ways (phase-3 §7, color blindness): the accent fill, the 4 px bulge, and the
   hub's text (the window supplies the latter).
+- **The look (RD-48, S8 file 15):** slots and arc items have softly rounded corners
+  (``CORNER_PX``), drawn over the geometry's own sectors so the gaps keep their width at every
+  radius and what catches a drop is unchanged; the shadow is one smooth radial falloff under the
+  opaque disc (it shows only outside it); a hub line that doesn't fit steps its font down once
+  before it elides.
 """
 
 from __future__ import annotations
@@ -36,7 +41,16 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetricsF,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QRadialGradient,
+)
 
 from morphwheel.core.catalog import MORE_SLOT, SLOT_ORDER, SlotPos, SlotState, SlotStatus, WheelPlan
 from morphwheel.core.geometry import (
@@ -53,9 +67,10 @@ from morphwheel.ui.wheel.glyphs import GLYPH_PX, Glyph, GlyphSet, glyph_for
 
 FLOOR = QColor(0, 0, 0, 1)  # the alpha floor: invisible, catches drops (C2)
 BULGE_PX = 4.0  # the hovered slot stands this much proud (phase-3 §3)
-SHADOW_SPREAD_PX = 18.0
-SHADOW_OFFSET_PX = 4.0
-SHADOW_RINGS = 24
+SHADOW_SPREAD_PX = 22.0  # the falloff's reach past the disc, logical px at size M
+SHADOW_OFFSET_PX = 5.0  # lit from above: the shadow sits a little low
+CORNER_PX = 6.0  # the slots' rounded corners, logical px at size M
+HUB_STEP_DOWN_PX = 2  # a hub line that doesn't fit tries this much smaller before eliding
 SKELETON_BAR = (30.0, 6.0)  # the label placeholder while the plan is unknown
 HUB_PADDING = 6.0
 GLYPH_GAP = 1.0  # between an icon and its label, logical px at size M
@@ -97,10 +112,10 @@ class Frame:
     def content_key(self) -> tuple[object, ...]:
         return (
             round(self.labels, 3),
-            tuple(sorted((s.value, round(v, 3)) for s, v in self.bulge.items() if v > 0)),
-            tuple(sorted((i, round(v, 3)) for i, v in self.item_bulge.items() if v > 0)),
+            tuple(sorted((s.value, round(v, 2)) for s, v in self.bulge.items() if v > 0)),
+            tuple(sorted((i, round(v, 2)) for i, v in self.item_bulge.items() if v > 0)),
             self.arc,
-            round(self.more_arc, 3),
+            round(self.more_arc, 2),
             round(self.halo_edge, 3),
             tuple(sorted((s.value, round(v, 3)) for s, v in self.flash.items() if v > 0)),
         )
@@ -164,6 +179,7 @@ class WheelRenderer:
         self._shadow: QImage | None = None
         self._shadow_key: tuple[object, ...] | None = None
         self._floor: tuple[tuple[object, ...], QPainterPath] | None = None
+        self._sectors: dict[tuple[float, ...], QPainterPath] = {}  # rounded, by geometry
         self.layer_builds = 0  # for tests: how often the layer was regenerated
 
     # ----------------------------------------------------------------- the floor (C2)
@@ -301,7 +317,9 @@ class WheelRenderer:
             bulge = frame.bulge.get(slot, 0.0)
             lit = max(bulge, frame.flash.get(slot, 0.0))
             outer = g.slot_outer_r + BULGE_PX * bulge
-            wedge = _sector(c, g.slot_inner_r, outer, angle, SLOT_SPAN_DEG - SLOT_GAP_DEG)
+            wedge = self._rounded(
+                c, g.slot_inner_r, outer, angle, SLOT_SPAN_DEG - SLOT_GAP_DEG, CORNER_PX * g.scale
+            )
             fill = QColor(pal.surface)
             if state is not None and (state.status is SlotStatus.EMPTY or dimmed):
                 fill.setAlphaF(fill.alphaF() * 0.5)
@@ -328,6 +346,20 @@ class WheelRenderer:
                 color.setAlphaF(color.alphaF() * frame.labels)
                 self._draw_label(p, at, g, metrics, label, content.glyphs.get(slot), color)
 
+    def _rounded(
+        self, c: QPointF, inner: float, outer: float, center_deg: float, span_deg: float, r: float
+    ) -> QPainterPath:
+        """``_rounded_sector``, cached: a resting wheel's eight slots are built once per size; a
+        bulging slot adds a few entries while it grows (the cache is cleared when it fills)."""
+        key = tuple(round(v, 2) for v in (c.x(), c.y(), inner, outer, center_deg, span_deg, r))
+        path = self._sectors.get(key)
+        if path is None:
+            if len(self._sectors) > 256:
+                self._sectors.clear()
+            path = _rounded_sector(c, inner, outer, center_deg, span_deg, r)
+            self._sectors[key] = path
+        return path
+
     # ----------------------------------------------------------------- the More arc (U3)
     def _paint_more(
         self,
@@ -353,7 +385,14 @@ class WheelRenderer:
         for index in range(arc.count):
             angle = arc.item_angle(index)
             lit = frame.item_bulge.get(index, 0.0)
-            item = _sector(c, g.more_inner_r, outer, angle, MORE_ITEM_SPAN_DEG - SLOT_GAP_DEG)
+            item = self._rounded(
+                c,
+                g.more_inner_r,
+                outer,
+                angle,
+                MORE_ITEM_SPAN_DEG - SLOT_GAP_DEG,
+                CORNER_PX * g.scale,
+            )
             p.setPen(QPen(pal.outline if lit < 0.5 else pal.accent, theme.border_width))
             p.setBrush(_mix(QColor(pal.surface), pal.accent, lit))
             p.drawPath(item)
@@ -364,7 +403,7 @@ class WheelRenderer:
             if view is not None and view.plan is not None and index < len(view.plan.more):
                 enabled = view.plan.more[index].enabled
             color = _mix(pal.text if enabled else pal.text_disabled, pal.text_on_accent, lit)
-            color.setAlphaF(color.alphaF() * (frame.more_arc - 0.5) * 2.0)
+            color.setAlphaF(color.alphaF() * min(1.0, (frame.more_arc - 0.5) * 2.0))
             mid = polar(angle, (g.more_inner_r + outer) / 2)
             glyph = content.item_glyphs[index] if index < len(content.item_glyphs) else None
             self._draw_label(
@@ -416,7 +455,8 @@ class WheelRenderer:
         if not content.hub.top:
             return
         width = 2 * g.hub_r - 2 * HUB_PADDING
-        top_font, bottom_font = theme.fonts.hub_top, theme.fonts.hub_bottom
+        top_font = _fitting(theme.fonts.hub_top, content.hub.top, width)
+        bottom_font = theme.fonts.hub_bottom
         top_metrics, bottom_metrics = QFontMetricsF(top_font), QFontMetricsF(bottom_font)
         top = top_metrics.elidedText(content.hub.top, Qt.TextElideMode.ElideMiddle, width)
         bottom = bottom_metrics.elidedText(content.hub.bottom, Qt.TextElideMode.ElideMiddle, width)
@@ -447,7 +487,8 @@ class WheelRenderer:
 
     # ----------------------------------------------------------------- the shadow
     def _shadow_for(self, size: QSize, dpr: float, theme: Theme, geometry: WheelGeometry) -> QImage:
-        """A soft shadow under the disc, from concentric rings; cached per size, dpr and theme."""
+        """A soft shadow under the disc: one radial falloff from the disc's edge, a little low.
+        The disc is opaque over it, so it shows only outside. Cached per size, dpr and theme."""
         key: tuple[object, ...] = (
             (size.width(), size.height()),
             dpr,
@@ -460,12 +501,22 @@ class WheelRenderer:
         p = QPainter(image)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         c = _center(size)
-        shadow_center = QPointF(c.x(), c.y() + SHADOW_OFFSET_PX)
-        ring = QColor(theme.palette.shadow)
-        ring.setAlphaF(theme.palette.shadow.alphaF() / SHADOW_RINGS)
-        for k in range(SHADOW_RINGS):
-            r = geometry.slot_outer_r + SHADOW_SPREAD_PX * (1.0 - k / SHADOW_RINGS)
-            _fill_circle(p, shadow_center, r, ring)
+        s = geometry.scale
+        shadow_center = QPointF(c.x(), c.y() + SHADOW_OFFSET_PX * s)
+        reach = geometry.slot_outer_r + SHADOW_SPREAD_PX * s
+        falloff = QRadialGradient(shadow_center, reach)
+        edge = geometry.slot_outer_r / reach
+        dark = QColor(theme.palette.shadow)
+        mid = QColor(dark)
+        mid.setAlphaF(dark.alphaF() * 0.35)
+        clear = QColor(dark)
+        clear.setAlphaF(0.0)
+        falloff.setColorAt(edge * 0.94, dark)
+        falloff.setColorAt(edge + (1 - edge) * 0.35, mid)  # a gaussian-like tail
+        falloff.setColorAt(1.0, clear)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(falloff)
+        p.drawEllipse(shadow_center, reach, reach)
         p.end()
         self._shadow, self._shadow_key = image, key
         return image
@@ -498,6 +549,82 @@ def _sector(
     path.arcTo(inner_rect, start + span_deg, -span_deg)
     path.closeSubpath()
     return path
+
+
+def _rounded_sector(
+    c: QPointF, inner: float, outer: float, center_deg: float, span_deg: float, r: float
+) -> QPainterPath:
+    """``_sector`` with its four corners rounded by ``r``, inside the sharp sector.
+
+    Built from geometry, no path boolean ops (they cost about 2.5 ms a frame while a slot's bulge
+    springs, RD-48): each corner is an arc of radius ``r`` around a point ``r`` from both of its
+    edges. On a radial edge that point lies on the edge's line moved ``r`` inward, at
+    ``sqrt(R**2 - r**2)`` from the centre for a circle of radius ``R`` (``outer - r`` or
+    ``inner + r``), so the gap between neighbours keeps its width at every radius. The outline:
+    the outer arc and the inner arc between the corners' tangent points, the two edges, the four
+    corners. Traversed clockwise on screen.
+    """
+    half = span_deg / 2
+    r = min(r, (outer - inner) / 2 - 0.01)  # a thin sector (the arc growing): smaller corners
+    if r <= 0.25 or (outer - r) <= r or (inner + r) <= r:
+        return _sector(c, inner, outer, center_deg, span_deg)
+
+    def at(angle_deg: float, radius: float) -> tuple[float, float]:
+        p = polar(angle_deg, radius)
+        return p.x, p.y
+
+    a1, a2 = center_deg - half, center_deg + half  # the edges, compass degrees
+    d1, d2 = at(a1, 1.0), at(a2, 1.0)  # outward along each edge
+    n1, n2 = at(a1 + 90.0, 1.0), at(a2 - 90.0, 1.0)  # each edge's inward normal
+
+    def corner(d: tuple[float, float], n: tuple[float, float], radius: float) -> QPointF:
+        t = math.sqrt(radius * radius - r * r)
+        return QPointF(c.x() + n[0] * r + d[0] * t, c.y() + n[1] * r + d[1] * t)
+
+    q1o, q2o = corner(d1, n1, outer - r), corner(d2, n2, outer - r)
+    q2i, q1i = corner(d2, n2, inner + r), corner(d1, n1, inner + r)
+
+    def on_circle(q: QPointF, radius: float) -> QPointF:
+        dx, dy = q.x() - c.x(), q.y() - c.y()
+        k = radius / math.hypot(dx, dy)
+        return QPointF(c.x() + dx * k, c.y() + dy * k)
+
+    def off_edge(q: QPointF, n: tuple[float, float]) -> QPointF:
+        return QPointF(q.x() - n[0] * r, q.y() - n[1] * r)
+
+    def qt_angle(centre: QPointF, point: QPointF) -> float:
+        return math.degrees(math.atan2(-(point.y() - centre.y()), point.x() - centre.x()))
+
+    def arc(
+        path: QPainterPath, centre: QPointF, radius: float, to: QPointF, clockwise: bool
+    ) -> None:
+        start = qt_angle(centre, path.currentPosition())
+        sweep = (qt_angle(centre, to) - start) % 360.0
+        if clockwise:
+            sweep -= 360.0  # clockwise on screen is a negative sweep in Qt's sense
+        box = QRectF(centre.x() - radius, centre.y() - radius, 2 * radius, 2 * radius)
+        path.arcTo(box, start, sweep)
+
+    path = QPainterPath()
+    path.moveTo(off_edge(q1o, n1))
+    arc(path, q1o, r, on_circle(q1o, outer), clockwise=True)
+    arc(path, c, outer, on_circle(q2o, outer), clockwise=True)
+    arc(path, q2o, r, off_edge(q2o, n2), clockwise=True)
+    path.lineTo(off_edge(q2i, n2))
+    arc(path, q2i, r, on_circle(q2i, inner), clockwise=True)
+    arc(path, c, inner, on_circle(q1i, inner), clockwise=False)
+    arc(path, q1i, r, off_edge(q1i, n1), clockwise=True)
+    path.closeSubpath()
+    return path
+
+
+def _fitting(font: QFont, text: str, width: float) -> QFont:
+    """``font``, or one ``HUB_STEP_DOWN_PX`` smaller if that makes ``text`` fit ``width``."""
+    if not text or QFontMetricsF(font).horizontalAdvance(text) <= width:
+        return font
+    smaller = QFont(font)
+    smaller.setPixelSize(max(1, font.pixelSize() - HUB_STEP_DOWN_PX))
+    return smaller
 
 
 def _mix(a: QColor, b: QColor, t: float) -> QColor:

@@ -242,3 +242,36 @@ def test_the_trusted_key_is_read_from_the_app(tmp_path: Path) -> None:
         release.trusted_public_key(source)
     source.write_text(f'UPDATE_PUBLIC_KEY = "{"0f" * 64}"\n', encoding="utf-8")
     assert release.trusted_public_key(source) == bytes.fromhex("0f" * 64)
+
+
+def test_ready_passes_only_a_complete_agreeing_signed_release(tmp_path: Path) -> None:
+    """Before the draft is published: without its signature a release isn't an update at all."""
+    key = tmp_path / "keys" / "morphwheel.key"
+    other = tmp_path / "keys" / "other.key"
+    public = bytes.fromhex(release.keygen(key))
+    release.keygen(other)
+    folder = tmp_path / "draft"
+    folder.mkdir()
+    sums = _sums(folder)
+    with pytest.raises(release.ReleaseError, match=r"SHA256SUMS\.txt\.sig is missing"):
+        release.ready(folder, "0.2.0", public)
+    good = release.sign(sums, key, public).read_bytes()
+    assert release.ready(folder, "0.2.0", public) == [
+        "morphwheel-0.2.0-setup.exe",
+        "SHA256SUMS.txt",
+        "SHA256SUMS.txt.sig",
+    ]
+    with pytest.raises(release.ReleaseError, match=r"morphwheel-0\.3\.0-setup\.exe is missing"):
+        release.ready(folder, "0.3.0", public)  # another version's files
+    other_public = release._signature().public_key_of(release._read_private(other))
+    with pytest.raises(release.ReleaseError, match="by the app's key"):
+        release.ready(folder, "0.2.0", other_public)  # signed by a key the app doesn't trust
+    (folder / "morphwheel-0.2.0-setup.exe").write_bytes(b"MZ rebuilt after signing")
+    with pytest.raises(release.ReleaseError, match="does not match"):
+        release.ready(folder, "0.2.0", public)
+    rebuilt = folder / "morphwheel-0.2.0-setup.exe"
+    digest = hashlib.sha256(rebuilt.read_bytes()).hexdigest()
+    sums.write_bytes(f"{digest}  {rebuilt.name}\n".encode())  # a new list: a stale signature
+    with pytest.raises(release.ReleaseError, match="by the app's key"):
+        release.ready(folder, "0.2.0", public)
+    assert (folder / "SHA256SUMS.txt.sig").read_bytes() == good  # ready never writes

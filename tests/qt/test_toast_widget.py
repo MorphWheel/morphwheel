@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
 
 from conftest import render_widget
-from morphwheel.ui.theme import Motion, Scheme, Theme
+from morphwheel.ui.theme import Glass, Motion, Scheme, Theme, contrast
 from morphwheel.ui.toasts.model import (
     ActionKind,
     Progress,
@@ -22,7 +22,7 @@ from morphwheel.ui.toasts.model import (
     ToastModel,
     working_toast,
 )
-from morphwheel.ui.toasts.widget import RISE_PX, STRIPE, ToastWidget, stripe_color
+from morphwheel.ui.toasts.widget import BADGE_PX, RISE_PX, ToastWidget, kind_color
 
 pytestmark = pytest.mark.usefixtures("qapp")
 
@@ -96,7 +96,8 @@ def test_the_look_per_scheme(qtbot: QtBot, scheme: Scheme) -> None:
     image = render(toast)
     corner = image.pixelColor(0, 0)
     inside = image.pixelColor(toast.width() // 2, 4)
-    stripe = image.pixelColor(1, toast.height() // 2)
+    badge = toast.badge.geometry().center()
+    ring = image.pixelColor(toast.badge.geometry().left() + 3, badge.y())  # inside the circle
     if scheme is Scheme.HIGH_CONTRAST:
         assert corner.alpha() == 255  # opaque, square (phase-3 §7)
         assert theme.border_width == 2.0
@@ -104,22 +105,50 @@ def test_the_look_per_scheme(qtbot: QtBot, scheme: Scheme) -> None:
     else:
         assert corner.alpha() == 0  # the rounded corner shows the desktop
         assert inside.name() == theme.palette.surface.name()
-    assert stripe.name() == stripe_color(ToastKind.SUCCESS, theme.palette).name()
-    assert stripe.name() == theme.palette.success.name()
+    # RD-48: no stripe; the kind tints the badge (an outline in High Contrast).
+    assert (
+        image.pixelColor(1, toast.height() // 2).name()
+        == image.pixelColor(toast.width() // 2, toast.height() // 2).name()
+        or scheme is Scheme.HIGH_CONTRAST
+    )
+    if scheme is not Scheme.HIGH_CONTRAST:
+        surface = theme.palette.surface
+        assert ring.name() != surface.name()  # tinted
+        success = theme.palette.success
+        assert (ring.green() - surface.green()) * (success.green() - surface.green()) > 0
     critical = make(ToastModel(ToastKind.CRITICAL, "changed", "x", 0), scheme=scheme)
     qtbot.addWidget(critical)
     critical.appear()
     image = render(critical)
     assert image.pixelColor(critical.width() // 2, 4).name() == theme.palette.critical_bg.name()
-    assert image.pixelColor(1, critical.height() // 2).name() == theme.palette.critical.name()
+    assert critical.badge.glyph == "⚠"
 
 
-def test_stripe_colors_follow_the_kind() -> None:
+def test_kind_colors_follow_the_kind() -> None:
     p = Theme.build(Scheme.LIGHT).palette
-    assert stripe_color(ToastKind.WORKING, p) == p.accent
-    assert stripe_color(ToastKind.WARNING, p) == p.caution
-    assert stripe_color(ToastKind.ERROR, p) == p.critical
-    assert stripe_color(ToastKind.INFO, p) == p.text_secondary
+    assert kind_color(ToastKind.WORKING, p) == p.accent
+    assert kind_color(ToastKind.WARNING, p) == p.caution
+    assert kind_color(ToastKind.ERROR, p) == p.critical
+    assert kind_color(ToastKind.INFO, p) == p.text_secondary
+
+
+def test_the_first_action_is_the_primary_one(qtbot: QtBot) -> None:
+    """RD-48: the first button is filled with the accent; High Contrast keeps the system look."""
+    toast = make(scheme=Scheme.DARK)
+    qtbot.addWidget(toast)
+    names = [b.objectName() for b in toast.buttons]
+    assert names[0] == "primary"
+    assert all(n != "primary" for n in names[1:])
+    assert toast.badge.width() == BADGE_PX
+    for scheme in (Scheme.DARK, Scheme.LIGHT):  # a light accent under white text is darkened
+        for base in ("#4CC2FF", "#0078D4", "#FFB900"):
+            theme = Theme.build(scheme, accent=QColor(base))
+            t = ToastWidget(SUCCESS, theme, Motion(False))
+            qtbot.addWidget(t)
+            assert contrast(t.primary_fill, theme.palette.text_on_accent) >= 4.5, (scheme, base)
+    hc = make(scheme=Scheme.HIGH_CONTRAST)
+    qtbot.addWidget(hc)
+    assert all(b.objectName() != "primary" for b in hc.buttons)
 
 
 def test_the_bar_shows_for_a_batch_with_or_without_motion(qtbot: QtBot) -> None:
@@ -158,13 +187,7 @@ def test_rtl_mirrors_the_layout(qtbot: QtBot) -> None:
     assert toast._body.contentsMargins().left() == 0
     assert toast._body.contentsMargins().right() > 0  # the indent under the title, mirrored
     assert toast.buttons[0].geometry().right() > toast.buttons[1].geometry().right()
-    image = render(toast)
-    assert image.pixelColor(toast.width() - 2, toast.height() // 2).name() == (
-        stripe_color(ToastKind.SUCCESS, toast.theme.palette).name()
-    )  # the stripe on the leading (right) edge
-    assert image.pixelColor(STRIPE + 2, toast.height() // 2).name() == (
-        toast.theme.palette.surface.name()
-    )
+    assert toast.badge.geometry().left() > toast.width() // 2  # the badge leads, on the right
 
 
 def test_motion_off_appears_settled_and_dismisses_at_once(qtbot: QtBot) -> None:
@@ -201,16 +224,46 @@ def test_motion_on_rises_fades_in_and_fades_out(qtbot: QtBot) -> None:
 
 
 def test_a_relayout_during_the_rise_wins(qtbot: QtBot) -> None:
-    """The manager owns the position: a toast placed again mid-rise lands at the new spot."""
+    """The manager owns the position: a toast placed again mid-rise glides to the new spot
+    (RD-48) and lands exactly there."""
     toast = make(motion=True)
     qtbot.addWidget(toast)
     toast.place(QPoint(100, 200))
     toast.appear()
     toast.place(QPoint(100, 120))  # another toast arrived below
+    assert toast.target == QPoint(100, 120)
     assert toast.pos().x() == 100
-    assert 120 <= toast.pos().y() <= 120 + RISE_PX
+    assert 120 <= toast.pos().y() <= 200 + RISE_PX  # on its way, not jumped
+    assert not toast.settled
     toast.settle()
     assert toast.pos() == QPoint(100, 120)
+
+
+def test_with_motion_off_a_move_is_instant(qtbot: QtBot) -> None:
+    toast = make(motion=False)
+    qtbot.addWidget(toast)
+    toast.place(QPoint(100, 200))
+    toast.appear()
+    toast.place(QPoint(100, 120))
+    assert toast.pos() == QPoint(100, 120)
+    assert toast.settled
+
+
+def test_the_bar_slides_to_each_count_with_motion_and_steps_without(qtbot: QtBot) -> None:
+    from morphwheel.ui.toasts.model import working_toast
+
+    for motion in (True, False):
+        toast = make(working_toast(12, "WebP", 2), motion=motion)
+        qtbot.addWidget(toast)
+        toast.place(QPoint(0, 0))
+        toast.appear()
+        assert toast.bar.shown_fraction == pytest.approx(2 / 12)  # the first count: no slide
+        toast.update_model(working_toast(12, "WebP", 6))
+        assert toast.bar.progress == (6, 12)
+        if motion:
+            assert toast.bar.shown_fraction < 6 / 12  # sliding there
+            toast.settle()
+        assert toast.bar.shown_fraction == pytest.approx(6 / 12)
 
 
 def test_the_fade_survives_garbage_collection(qtbot: QtBot) -> None:
@@ -257,5 +310,63 @@ def test_an_offer_is_not_drawn_as_a_success() -> None:
 
     theme = Theme.build(Scheme.LIGHT, accent=QColor("#0078D4"))
     offer = ToastWidget(heic_offer_toast(9_400_000), theme, Motion(False))
-    assert offer._glyph.text() == "◎"
+    assert offer.badge.glyph == "◎"
     assert offer.model.duration_ms > 0  # the kind changes the look only: the offer still times out
+
+
+# --------------------------------------------------------------------------- glass (RD-52)
+def _glass(granted: bool, asked: list[tuple[str, bool]]) -> Glass:
+    def apply(hwnd: int, kind: str, dark: bool) -> bool:
+        asked.append((kind, dark))
+        return granted
+
+    return Glass(available=lambda: True, apply=apply)
+
+
+@pytest.mark.parametrize("granted", [True, False])
+def test_a_toast_is_acrylic_under_a_tint_or_solid_when_refused(qtbot: QtBot, granted: bool) -> None:
+    asked: list[tuple[str, bool]] = []
+    theme = Theme.build(Scheme.DARK)
+    toast = ToastWidget(SUCCESS, theme, Motion(False), _glass(granted, asked))
+    qtbot.addWidget(toast)
+    assert asked == [("acrylic", True)]
+    assert toast.glass is granted
+    toast.appear()
+    inside = render(toast).pixelColor(toast.width() // 2, 4)
+    if granted:
+        assert 120 < inside.alpha() < 200  # a tint: the blur shows through
+    else:
+        assert inside.alpha() == 255  # solid, as without glass
+
+
+def test_high_contrast_never_asks_for_glass(qtbot: QtBot) -> None:
+    asked: list[tuple[str, bool]] = []
+    toast = ToastWidget(
+        SUCCESS, Theme.build(Scheme.HIGH_CONTRAST), Motion(False), _glass(True, asked)
+    )
+    qtbot.addWidget(toast)
+    assert asked == []
+    assert not toast.glass
+
+
+def test_a_toast_jumps_to_another_screen_and_keeps_gliding_to_the_same_spot(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review: no diagonal sweep across monitors; a repeated placement doesn't restart."""
+    from morphwheel.ui.toasts import widget as toast_widget
+
+    toast = make(motion=True)
+    qtbot.addWidget(toast)
+    toast.place(QPoint(100, 200))
+    toast.appear()
+    toast.settle()
+    toast.place(QPoint(100, 120))
+    toast._glide.setCurrentTime(100)
+    toast.place(QPoint(100, 120))  # the same spot again: still on its way, not from rest
+    assert toast._glide.currentTime() == 100
+    toast.settle()
+    screens = iter([object(), object()])  # the start and the target on different screens
+    monkeypatch.setattr(toast_widget.QGuiApplication, "screenAt", lambda point: next(screens))
+    toast.place(QPoint(2100, 120))
+    assert toast.pos() == QPoint(2100, 120)  # jumped
+    assert toast.settled

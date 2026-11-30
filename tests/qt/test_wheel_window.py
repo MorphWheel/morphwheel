@@ -25,6 +25,7 @@ from morphwheel.core.geometry import WheelGeometry, polar
 from morphwheel.core.gesture import HideReason
 from morphwheel.core.jobs import DropRequest
 from morphwheel.core.wheel_session import GIVE_UP_AFTER_NS, HubKind
+from morphwheel.ui.motion import HOVER, settle_ms
 from morphwheel.ui.theme import Scheme
 from morphwheel.ui.wheel.renderer import HubText
 from morphwheel.ui.wheel.window import WheelWindow
@@ -38,6 +39,7 @@ A = Qt.DropAction
 EXPLORER = A.CopyAction | A.MoveAction | A.LinkAction
 SHIFT = Qt.KeyboardModifier.ShiftModifier
 T0 = Clock.START
+SETTLED_NS = (settle_ms(HOVER) + 10) * 1_000_000  # a hover spring, settled (RD-48)
 
 
 @pytest.fixture
@@ -581,7 +583,7 @@ def test_the_second_plan_from_the_sniff_keeps_arming_and_hover(
     enter(window, m)
     generation = window.generation
     move(window, m, at_slot(window, SlotPos.N))
-    clock.now += 100_000_000
+    clock.now += SETTLED_NS  # the hover spring has settled (RD-48)
     window.animate()
     assert window.frame.bulge[SlotPos.N] == 1.0
     assert window.frame.labels == 1.0
@@ -603,7 +605,7 @@ def test_hover_bulge_follows_highlight_not_the_region(window: WheelWindow, clock
     window.animate()
     assert window.frame.bulge.get(SlotPos.NE, 0.0) == 0.0
     move(window, m, at_slot(window, SlotPos.N))
-    clock.now += 100_000_000
+    clock.now += SETTLED_NS  # the hover spring has settled (RD-48)
     window.animate()
     assert window.frame.bulge[SlotPos.N] == 1.0
     content = window.content()
@@ -678,7 +680,7 @@ def test_hub_counts_read_as_proper_english(window: WheelWindow) -> None:
     single = mime("photo.png")
     enter(window, single)
     move(window, single, center(window) + QPointF(38, 0))  # the inner gap: the files line
-    assert window.content().hub == HubText("photo.png", "1 file")
+    assert window.content().hub == HubText("photo", "PNG · 1 file")  # RD-48: the name fits
 
 
 def test_a_live_accent_change_reaches_a_wheel_that_is_up(
@@ -719,3 +721,31 @@ def test_a_close_request_keeps_the_wheel_and_asks_the_app_to_quit(
     assert window.close() is False  # the same through QWidget.close
     assert asked == [1, 1]
     assert int(window.winId()) == hwnd  # not destroyed and rebuilt
+
+
+@pytest.mark.parametrize(
+    ("name", "top", "bottom"),
+    [
+        ("Dr. Smith report.png", "Dr. Smith report", "PNG · 1 file"),
+        ("Meeting 2026.11.29.jpg", "Meeting 2026.11.29", "JPG · 1 file"),
+    ],
+)
+def test_the_hub_splits_at_the_image_extension(
+    window: WheelWindow, name: str, top: str, bottom: str
+) -> None:
+    m = mime(name)
+    enter(window, m)
+    move(window, m, center(window) + QPointF(38, 0))
+    assert window.content().hub == HubText(top, bottom)
+
+
+def test_a_name_whose_format_is_unknown_keeps_its_dots(window: WheelWindow) -> None:
+    """Review: before the format is known, any dot was taken for an extension ("Dr" over
+    "SMITH REPORT · 1 file")."""
+    from morphwheel.core.formats import FileInfo
+    from morphwheel.core.wheel_session import HubInfo, HubKind
+
+    window._files = (FileInfo(Path("Dr. Smith report"), None),)
+    assert window._hub_text(HubInfo(HubKind.FILES, file_count=1)) == HubText(
+        "Dr. Smith report", "1 file"
+    )

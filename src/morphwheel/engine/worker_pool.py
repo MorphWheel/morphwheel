@@ -23,8 +23,10 @@ Rules:
   a kill the supervisor removes that temp (the placeholder removes itself: delete-on-close).
 - **Callbacks run on the supervisor threads.** ``done``, ``on_progress`` and ``on_log`` are called
   from a pool thread; the dispatcher hops to the GUI thread with a queued signal.
-- **Shutdown** sends ``Shutdown`` to every worker, waits ``timeout_s``, then terminates the rest and
-  joins the threads. The application calls it before the ``QApplication`` goes away.
+- **Shutdown** sends ``Shutdown`` to every idle worker and waits ``timeout_s``. A worker in the
+  middle of a task is terminated within ``STOP_POLL_S`` and its temp removed; that task's
+  ``done`` is not called. Then the threads are joined. The application calls it before the
+  ``QApplication`` goes away.
 - Worker log records come through ``on_log`` and are written by the GUI's handlers only.
 """
 
@@ -63,6 +65,7 @@ DEFAULT_SIZE = 2  # A5
 DEFAULT_TASK_TIMEOUT_S = 120.0
 READY_TIMEOUT_S = 60.0  # a scanner may hold the first frozen spawn for a while (S0)
 RESPAWN_BACKOFF_S = 1.0
+STOP_POLL_S = 0.2  # how often a running task looks for a shutdown
 SPAWN_FAILURES_BEFORE_FAILING_TASKS = 3  # then queued tasks fail instead of waiting forever
 WORKER_EXE_NAME = "morphwheel-worker.exe"
 
@@ -224,6 +227,9 @@ class WorkerPool:
                         )
                         continue
                 result, alive = self._run_one(worker, task)
+                if self._stopping.is_set() and not alive:
+                    worker = None  # ended by the shutdown; the GUI's callbacks must not run now
+                    break
                 self._finish(task, done, result)
                 if not alive:
                     worker.kill()
@@ -299,7 +305,17 @@ class WorkerPool:
             detail = f"can't reach the worker: {e}"
             return TaskResult.failure(task, ErrorCode.WORKER_CRASHED, detail), False
         while True:
-            message = worker.wait_message(deadline - time.monotonic())
+            message = worker.wait_message(min(deadline - time.monotonic(), STOP_POLL_S))
+            if self._stopping.is_set() and not isinstance(message, TaskResult):
+                # Quit, sign-out or an update mid-task: the worker is ended now and its temp
+                # removed, so nothing is left beside the source (audit 2026-11-30).
+                log.info("shutting down: %s stopped mid-conversion", task.source.name)
+                worker.kill()
+                _sweep(temp)
+                detail = "Morphwheel was closed"
+                return TaskResult.failure(task, ErrorCode.WORKER_CRASHED, detail), False
+            if message is _TIMEOUT and time.monotonic() < deadline:
+                continue  # only a poll slice ran out, not the task's time
             if message is _TIMEOUT or message is _DEAD:
                 if message is _TIMEOUT:
                     code, detail = ErrorCode.TIMEOUT, f"over {self._timeout:.0f} s"

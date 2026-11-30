@@ -7,6 +7,67 @@ All notable changes to Morphwheel are recorded here. The format follows
 The release workflow turns a version's section into the GitHub Release notes, so a version's
 section exists before its tag, headed `## [x.y.z] - Unreleased` until the release date is set.
 
+## [0.2.0] - Unreleased
+
+Updates in one click, and a new look: Windows 11 styling, spring motion, glass and a new icon.
+
+### Added
+
+- **One-click updates.** Once a day Morphwheel asks GitHub whether a newer version is out; a
+  notification offers *Update*, *What's new* and *Skip this version*. *Update* downloads the
+  installer, checks it (see *Security*), installs it silently and starts Morphwheel again. It
+  waits while a drag or a conversion is running. Turn the daily check off in Settings → General
+  → Updates; Settings → About → *Check for updates* asks now.
+- **Theme and Animations** in Settings → General → Appearance: *Follow Windows*, *Light* or *Dark*;
+  and *Follow Windows*, *On* or *Off* (*On* shows the animations over Remote Desktop, where Windows
+  turns them off).
+- **Spring motion:** the wheel pops open, each slot springs out under the pointer and back, the
+  *More* arc unfolds; notifications rise and glide into place, a batch's progress bar slides;
+  switches, the size picker and Settings pages move too. Closing stays as quick as before. With
+  animations off, everything is instant.
+- **Glass** on Windows 11: Mica behind Settings and Acrylic behind notifications, where
+  *Transparency effects* are on. Solid elsewhere, and in High Contrast.
+- **A new icon:** the wheel with one slot lifted out, as the slot under your pointer stands out.
+
+### Changed
+
+- **A Windows 11 look throughout.** Settings has page headings, cards, toggle switches and a wheel
+  size picker with a live preview; dialogs are Windows 11 dialogs; notifications have a badge for
+  their kind and a highlighted first action; the wheel's slots have rounded corners and a softer
+  shadow.
+- The wheel's centre shows a single file's name, with its format and the count underneath
+  (`lake` over `PNG · 1 file`), so more of the name fits.
+- A batch's progress bar shows with animations off too.
+- The HEIC download offer no longer shows a success check.
+
+### Fixed
+
+- Morphwheel now quits cleanly when Windows asks it to close (Task Manager's *End task*, an
+  installer, signing out). Before, it stayed in the tray without a working wheel.
+- The tray icon and the wheel follow a taskbar colour or accent colour change at once.
+- The Plugins page no longer spreads apart when there are no plugins.
+- Notifications no longer leave a tall gap under their title.
+- A 16-bit greyscale image (a scan, a TIFF or PNG) converted to a pure white picture, and a
+  floating-point TIFF to a black one. They are now scaled to 8 bits; a 16-bit PNG stays 16-bit.
+- Quitting, signing out or updating in the middle of a conversion ends it at once and removes its
+  temporary file. Before, the file could stay beside the original.
+- After a monitor was unplugged or a laptop undocked, later notifications could fail to appear.
+- An unexpected error inside the app is now written to the log. Before, it left no trace.
+
+### Security
+
+- **An update is installed only if it verifies:** the release's checksum list must carry a valid
+  signature from the maintainer's key, which is built into the app, and the installer's SHA-256
+  must match its line in that list. It is checked again just before it runs.
+- The update check and the download use HTTPS to GitHub's own hosts only, and every redirect is
+  checked. They send nothing about you or your files, only the app's version in the user agent.
+
+### Known limitations
+
+- Version 0.1.0 has no updater: update from it once by hand (the installer keeps your settings).
+- The release is still unsigned until the code-signing application is approved.
+- Over Remote Desktop, Windows may draw the glass as a plain colour.
+
 ## [0.1.0] - 2026-11-23
 
 The first release: image conversion from File Explorer, with no app window in the flow.
@@ -60,4 +121,5 @@ The first release: image conversion from File Explorer, with no app window in th
 - The release is unsigned until the code-signing application is approved; verify the installer
   with `SHA256SUMS.txt` from the release page.
 
+[0.2.0]: https://github.com/MorphWheel/morphwheel/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/MorphWheel/morphwheel/releases/tag/v0.1.0

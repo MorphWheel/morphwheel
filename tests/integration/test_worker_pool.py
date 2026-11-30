@@ -194,3 +194,33 @@ def test_reconfigure_is_the_gate_both_ways_and_replaces_the_worker(
         assert last.pid not in {first.pid, second.pid, forced.pid}
     finally:
         p.shutdown()
+
+
+def test_shutdown_ends_a_running_task_and_leaves_nothing_behind(
+    images: Mapping[str, Path], tmp_path: Path
+) -> None:
+    """Quit mid-conversion (audit 2026-11-30): the busy worker is ended at once, its temp is
+    removed, and the task's callback isn't called into a GUI that is going away."""
+    import multiprocessing
+    import time
+
+    src = images["photo.jpg"]
+    results: list[TaskResult] = []
+    p = WorkerPool(size=1, task_timeout_s=60.0, plugins=PLUGINS)
+    p.start()
+    p.wait_ready()
+    p.run(task(1, src, "test.sleep:copy", tmp_path / "fb"), results.append)
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline and not any(".mwtmp" in x.name for x in src.parent.iterdir()):
+        time.sleep(0.05)
+    assert any(".mwtmp" in x.name for x in src.parent.iterdir())  # the task is under way
+    start = time.monotonic()
+    p.shutdown()
+    assert time.monotonic() - start < 3.0
+    assert not p.running
+    assert results == []
+    assert not any(".mwtmp" in x.name for x in src.parent.iterdir())
+    assert not (src.parent / "photo (1).png").exists()
+    assert not any(
+        c.name.startswith("morphwheel-worker") for c in multiprocessing.active_children()
+    )

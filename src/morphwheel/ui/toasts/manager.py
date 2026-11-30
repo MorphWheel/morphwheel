@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QObject, QPoint, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QScreen
 
-from morphwheel.ui.theme import Motion, Scheme, current_theme
+from morphwheel.ui.theme import NO_GLASS, Glass, Motion, Scheme, current_theme
 from morphwheel.ui.toasts.model import ActionKind, ToastAction, ToastKind, ToastModel
 from morphwheel.ui.toasts.widget import ToastWidget
 
@@ -66,6 +66,7 @@ class ToastManager(QObject):
         high_contrast: Callable[[], bool] = lambda: False,
         scheme: Scheme | None = None,
         hold: Callable[[], bool] = lambda: False,
+        glass: Glass = NO_GLASS,
     ) -> None:
         """``motion_enabled`` and ``high_contrast`` are the Windows switches, read at each show;
         ``scheme`` pins Light or Dark (tests); ``hold`` says whether showing must wait (C1),
@@ -74,6 +75,7 @@ class ToastManager(QObject):
         self._visible: list[ToastWidget] = []
         self._screen_for = screen_for or QGuiApplication.primaryScreen
         self._motion_enabled = motion_enabled
+        self._glass = glass  # RD-52: Acrylic toasts where Windows draws them
         self._high_contrast = high_contrast
         self._scheme = scheme
         self._hold = hold
@@ -81,6 +83,9 @@ class ToastManager(QObject):
         self._held: list[_Pending] = []
         self._suppressed: set[str] = set()  # keys whose working toast the user dismissed
         self._screen: QScreen | None = None  # where the stack is: the last drop's screen
+        app = QGuiApplication.instance()
+        if isinstance(app, QGuiApplication):
+            app.screenRemoved.connect(self._on_screen_removed)
 
     @property
     def visible(self) -> tuple[ToastWidget, ...]:
@@ -199,7 +204,7 @@ class ToastManager(QObject):
             victim = next((t for t in self._visible if not t.model.sticky), self._visible[0])
             self._remove(victim)
         theme = current_theme(self._high_contrast(), self._scheme)
-        toast = ToastWidget(model, theme, Motion(self._motion_enabled()))
+        toast = ToastWidget(model, theme, Motion(self._motion_enabled()), self._glass)
         toast.key = key
         toast.dismissed.connect(self._on_dismissed)
         toast.action_clicked.connect(self._on_action)
@@ -247,6 +252,20 @@ class ToastManager(QObject):
         self._visible.remove(toast)
         toast.drop()
         toast.deleteLater()
+
+    def _on_screen_removed(self, screen: QScreen) -> None:
+        """A monitor went away (unplugged, undocked): forget it everywhere, and move the stack
+        to the primary screen. A kept ``QScreen`` is a dead object afterwards (audit 2026-11-30)."""
+        if self._screen is screen:
+            self._screen = None
+        self._held = [
+            _Pending(p.model, None, p.key) if p.screen is screen else p for p in self._held
+        ]
+        for key, (timer, p) in list(self._later.items()):
+            if p.screen is screen:
+                self._later[key] = (timer, _Pending(p.model, None, p.key))
+        if self._visible:
+            self._relayout(None)
 
     def _relayout(self, screen: QScreen | None) -> None:
         """Place the stack on ``screen``, or where it already is (a dismissal passes ``None``)."""

@@ -2,8 +2,9 @@
 
 **Shift-drag a file in Windows File Explorer, drop it on a wheel, get it converted.**
 
-> **Status: v0.1 in preparation.** The first release is being packaged; until it is published,
-> there is nothing to download, and the source builds and runs (see *Development*).
+> **[Download the latest release](https://github.com/MorphWheel/morphwheel/releases/latest)** for
+> Windows 11. It is an early (0.x) version: the installer isn't code-signed yet, so Windows may
+> warn before running it.
 
 Start dragging an image in File Explorer and press **Shift**. A wheel of formats appears around your
 cursor. Drop the file on a format, and a new converted file is created next to the original. No app
@@ -65,7 +66,7 @@ be set in `settings.toml` (there is no picker yet).
 
 ### HEIC and HEIF
 
-HEIC input is an opt-in download. In **Settings › General › HEIC support**, choose *Install…*: after a
+HEIC input is an opt-in download. In **Settings › Conversion › HEIC support**, choose *Install…*: after a
 consent dialog, Morphwheel downloads the pinned `pillow-heif` wheel from PyPI, verifies its SHA-256
 and keeps it in your profile (`%LOCALAPPDATA%\Morphwheel\engines\`). It is never part of the
 installer, because its wheel bundles GPL-licensed codecs; Morphwheel itself stays MIT. *Remove* in the
@@ -80,7 +81,8 @@ they run as your user in a worker process, so only enable plugins from sources y
 
 ## Privacy and security
 
-- [PRIVACY.md](PRIVACY.md): what the app stores, what it reads, and the one opt-in network request.
+- [PRIVACY.md](PRIVACY.md): what the app stores, what it reads, and its network requests (the daily update
+  check, and the downloads you ask for).
 - [SECURITY.md](SECURITY.md): how to report a vulnerability, and the safety model.
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): every bundled component and its license.
 - [CHANGELOG.md](CHANGELOG.md).
@@ -100,7 +102,8 @@ py -3.12 -m venv .venv
 
 Run from source with `.venv\Scripts\python.exe -m morphwheel`; `--debug` adds a verbose log on the
 console, `--any-source` opens the wheel for drags from any window, and `--motion on` or `off` forces
-animations (they follow Windows' *Animation effects* switch, which is off over Remote Desktop).
+animations over the *Animations* setting (Settings → General → Appearance, which by default follows
+Windows' *Animation effects* switch, off over Remote Desktop).
 `--install-heic` installs the HEIC engine from the command line, and `--worker-check` is the
 smoke test the release build runs.
 

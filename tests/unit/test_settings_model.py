@@ -111,6 +111,10 @@ def test_a_newer_schema_is_read_and_reported() -> None:
         ({"start_with_windows": "yes"}, "start_with_windows"),
         ({"paused": 1}, "paused"),
         ({"onboarding_done": "true"}, "onboarding_done"),
+        ({"theme": "blue"}, "theme"),  # RD-48
+        ({"theme": 1}, "theme"),
+        ({"animations": "fast"}, "animations"),
+        ({"animations": False}, "animations"),  # not "off"
         ({"quality": {"jpeg": 0}}, "quality.jpeg"),
         ({"quality": {"jpeg": 101}}, "quality.jpeg"),
         ({"quality": {"webp": True}}, "quality.webp"),  # a bool is not an int
@@ -152,6 +156,8 @@ def test_problems_accumulate_and_the_good_fields_survive() -> None:
         ("trigger_key", " CTRL+SHIFT ", "ctrl+shift"),
         ("wheel_size", "m", "M"),
         ("wheel_size", "l", "L"),
+        ("theme", "Dark", "dark"),
+        ("animations", " OFF ", "off"),
     ],
 )
 def test_enums_are_normalized(key: str, value: str, expected: str) -> None:
@@ -178,3 +184,13 @@ def test_the_model_is_frozen_and_hashable() -> None:
         DEFAULTS.paused = True  # type: ignore[misc]
     assert hash(DEFAULTS) == hash(Settings())
     assert DEFAULTS is not Settings()
+
+
+def test_theme_and_animations_follow_windows_by_default() -> None:
+    """RD-48: C7 stays the default; a file from before RD-48 (no such keys) reads the same."""
+    assert (DEFAULTS.theme, DEFAULTS.animations) == ("system", "system")
+    parsed = parse_settings({"trigger_key": "ctrl"})
+    assert (parsed.settings.theme, parsed.settings.animations) == ("system", "system")
+    assert parsed.problems == ()
+    chosen = parse_settings({"theme": "light", "animations": "on"}).settings
+    assert parse_settings(to_mapping(chosen)).settings == chosen  # round trip

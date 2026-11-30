@@ -342,6 +342,36 @@ def sign(sums: Path, key: Path, public: bytes | None = None) -> Path:
     return out
 
 
+SUMS_NAME = "SHA256SUMS.txt"  # as the app looks for them (core/versions.py)
+SIGNATURE_NAME = "SHA256SUMS.txt.sig"
+
+
+def ready(folder: Path, version: str | None = None, public: bytes | None = None) -> list[str]:
+    """The last check before a draft release is published: ``folder`` holds the three files the
+    app's updater needs, they agree, and the signature is by the key the app trusts.
+
+    A release without its ``.sig`` isn't an update at all: every installed copy skips it, with
+    one line in its log. Returns the three file names; raises with what is wrong.
+    """
+    version = version or read_version()
+    installer = installer_name(version)
+    names = [installer, SUMS_NAME, SIGNATURE_NAME]
+    for name in names:
+        if not (folder / name).is_file():
+            raise ReleaseError(f"{name} is missing from {folder}: the app would skip this release")
+    sums = folder / SUMS_NAME
+    for raw in sums.read_text(encoding="utf-8").splitlines():
+        if raw.strip() and _STRICT_SUMS_LINE.fullmatch(raw) is None:
+            raise ReleaseError(f"{SUMS_NAME}: not a sha256sum line: {raw!r}")
+    if installer not in verify(sums):
+        raise ReleaseError(f"{SUMS_NAME} doesn't list {installer}")
+    trusted = public if public is not None else trusted_public_key()
+    made = (folder / SIGNATURE_NAME).read_bytes()
+    if not _signature().verify(sums.read_bytes(), made, trusted):
+        raise ReleaseError(f"{SIGNATURE_NAME} isn't a signature of {SUMS_NAME} by the app's key")
+    return names
+
+
 def _flag(version: str) -> str:
     return "true" if is_prerelease(version) else "false"
 
@@ -386,8 +416,22 @@ def main(argv: list[str] | None = None) -> int:
     sg = sub.add_parser("sign", help="sign SUMS with the update key: writes SUMS.sig")
     sg.add_argument("sums", type=Path)
     sg.add_argument("--key", required=True, type=Path)
+    rd = sub.add_parser(
+        "ready", help="before publishing: installer, SUMS and SUMS.sig in FOLDER, all agreeing"
+    )
+    rd.add_argument("folder", type=Path)
+    rd.add_argument("--version", help="default: __version__")
     args = parser.parse_args(argv)
 
+    if args.command == "ready":
+        try:
+            for name in ready(args.folder, args.version):
+                print(f"{name}: OK")
+        except ReleaseError as e:
+            print(f"release: not ready to publish: {e}")
+            return 1
+        print("ready to publish")
+        return 0
     if args.command in ("version", "check-tag"):
         version = read_version()
         if args.command == "check-tag" and args.tag != f"v{version}":

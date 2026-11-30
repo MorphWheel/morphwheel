@@ -54,7 +54,10 @@ LOSSY: Mapping[str, tuple[str, Callable[[Image.Image], Image.Image]]] = {
 COMPRESS_LONGEST_SIDE = 2048
 COMPRESS_QUALITY = 80
 ICO_SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
-PNG_MODES = frozenset({"1", "L", "LA", "I", "P", "RGB", "RGBA"})
+PNG_MODES = frozenset({"1", "L", "LA", "I", "I;16", "P", "RGB", "RGBA"})
+# More than 8 bits a channel in one band: Pillow's ``convert("RGB")`` clips these instead of
+# scaling them, so a 16-bit grey scan came out pure white (audit 2026-11-30).
+DEEP_MODES = frozenset({"I", "I;16", "I;16L", "I;16B", "I;16N", "F"})
 _HEIF_EXTENSIONS = frozenset({".heic", ".heif", ".hif"})
 _HEIF_BRANDS = (b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1")
 
@@ -149,6 +152,7 @@ def _ensure_heif() -> None:
 # --------------------------------------------------------------------------- modes
 def _flatten(im: Image.Image) -> Image.Image:
     """RGB on a white background (phase-2 §3.3): for JPG and PDF."""
+    im = _eight_bit(im)
     if im.mode == "RGB":
         return im
     if im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info):
@@ -159,7 +163,33 @@ def _flatten(im: Image.Image) -> Image.Image:
     return im.convert("RGB")
 
 
+def _eight_bit(im: Image.Image) -> Image.Image:
+    """A deep single-band image as 8-bit grey, scaled by its range rather than clipped.
+
+    16-bit data maps 65535 to 255. A float image is 0..1 by convention; anything wider (or a
+    32-bit integer one beyond 16 bits) is stretched from its own darkest to brightest value.
+    """
+    if im.mode not in DEEP_MODES:
+        return im
+    values = im.convert("F")
+    low, high = values.getextrema()
+    if not (isinstance(low, float) and isinstance(high, float)):
+        return im.convert("L")
+    if im.mode == "F" and low >= 0.0 and high <= 1.0:
+        scale, offset = 255.0, 0.0
+    elif im.mode != "F" and low >= 0.0 and high <= 255.0:
+        scale, offset = 1.0, 0.0  # 8-bit data in a wide container
+    elif im.mode != "F" and low >= 0.0 and high <= 65535.0:
+        scale, offset = 255.0 / 65535.0, 0.0
+    else:
+        span = high - low
+        scale = 255.0 / span if span > 0 else 0.0
+        offset = -low * scale
+    return values.point(lambda v: v * scale + offset).convert("L")
+
+
 def _rgb_or_rgba(im: Image.Image) -> Image.Image:
+    im = _eight_bit(im)
     if im.mode in ("RGB", "RGBA"):
         return im
     has_alpha = im.mode in ("LA", "PA") or (im.mode == "P" and "transparency" in im.info)
@@ -167,6 +197,10 @@ def _rgb_or_rgba(im: Image.Image) -> Image.Image:
 
 
 def _png_mode(im: Image.Image) -> Image.Image:
+    if im.mode == "I":  # Pillow's PNG writer clips 32-bit integers at 65535
+        extrema = im.getextrema()
+        if isinstance(extrema[1], (int, float)) and not (extrema[0] >= 0 and extrema[1] <= 65535):
+            return _eight_bit(im)
     return im if im.mode in PNG_MODES else _rgb_or_rgba(im)
 
 

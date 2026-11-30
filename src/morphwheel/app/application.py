@@ -65,14 +65,14 @@ from morphwheel.engine.worker_pool import (
     default_worker_executable,
 )
 from morphwheel.i18n import translate
-from morphwheel.logs import setup_logging
-from morphwheel.platform import autostart, shell, system
+from morphwheel.logs import install_crash_hooks, setup_logging
+from morphwheel.platform import autostart, backdrop, shell, system
 from morphwheel.platform.modifier_poller import ModifierPoller
 from morphwheel.platform.raw_input import RawInputMonitor
 from morphwheel.platform.single_instance import SingleInstance
 from morphwheel.plugins.discovery import discover
 from morphwheel.plugins.registry import Registry, build_registry
-from morphwheel.settings.model import PluginPrefs, Settings
+from morphwheel.settings.model import AnimationsChoice, PluginPrefs, Settings
 from morphwheel.settings.paths import AppPaths, app_paths
 from morphwheel.settings.store import SettingsStore
 from morphwheel.ui import symbols
@@ -82,6 +82,7 @@ from morphwheel.ui.dialogs import explain_failed_restart as explain_failed_resta
 from morphwheel.ui.icon import app_icon
 from morphwheel.ui.onboarding import ONBOARDING_DELAY_MS, ONBOARDING_KEY, onboarding_toast
 from morphwheel.ui.settings_window import SettingsWindow
+from morphwheel.ui.theme import Glass, apply_scheme_choice
 from morphwheel.ui.toasts.manager import ToastManager
 from morphwheel.ui.toasts.model import (
     WORKING_DELAY_MS,
@@ -238,7 +239,10 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         "--motion",
         choices=("auto", "on", "off"),
         default="auto",
-        help="wheel animations: auto follows Windows' animation switch (off over RDP)",
+        help=(
+            "animations: auto follows the Animations setting (Windows' switch by default, "
+            "off over RDP); on and off override both"
+        ),
     )
     parser.add_argument(
         "--install-heic",
@@ -253,13 +257,24 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     return parser.parse_args(list(argv))
 
 
-def motion_switch(mode: str) -> Callable[[], bool]:
-    """``auto`` follows Windows' animation switch (C7); ``on`` and ``off`` force it (RDP tests)."""
+def motion_switch(
+    mode: str, choice: Callable[[], AnimationsChoice] = lambda: "system"
+) -> Callable[[], bool]:
+    """Whether to animate, asked at each show. The ``--motion`` flag wins (``on``/``off``, for
+    tests); ``auto`` reads the Animations setting (RD-48), whose ``system`` follows Windows'
+    animation switch (C7)."""
     if mode == "on":
         return lambda: True
     if mode == "off":
         return lambda: False
-    return system.animations_enabled
+
+    def enabled() -> bool:
+        wanted = choice()
+        if wanted == "system":
+            return system.animations_enabled()
+        return wanted == "on"
+
+    return enabled
 
 
 class Application:
@@ -288,6 +303,7 @@ class Application:
         self.paths = paths or app_paths()
         level = logging.DEBUG if self.args.debug else logging.INFO
         self.log_file = setup_logging(self.paths.logs_dir, level=level, console=self.args.debug)
+        install_crash_hooks()  # a windowed build has no stderr: tracebacks go to the log
         self._is_elevated = is_elevated
         self._restart = restart
         self._ask_elevated = ask_elevated or ask_elevated_dialog
@@ -340,7 +356,10 @@ class Application:
         self.settings_window: SettingsWindow | None = None  # built on first use
         self.collector = collector.MainThreadCollector()  # RD-38: the main thread collects
 
-        motion = motion_switch(self.args.motion)
+        motion = motion_switch(self.args.motion, self._animations_choice)
+        self._motion = motion  # the settings window, built later, animates by it too
+        # RD-52: Mica and Acrylic where Windows draws them (ui imports no Win32, P2).
+        self._glass = Glass(backdrop.supported, backdrop.apply, backdrop.set_dark, backdrop.clear)
         # The language (D3, D3a): the catalog and the layout direction, before any widget or
         # toast text exists. Read at start only: there is no picker in v0.1.
         self._language = i18n.install(self.qapp, settings.language)
@@ -353,7 +372,10 @@ class Application:
         self.controller.drop_received.connect(self._on_drop)
         # The toasts (U6) wait while the wheel is up: it must be the only window then (C1).
         self.toasts = ToastManager(
-            motion_enabled=motion, high_contrast=system.high_contrast, hold=self.window.isVisible
+            motion_enabled=motion,
+            high_contrast=system.high_contrast,
+            hold=self.window.isVisible,
+            glass=self._glass,
         )
         self.window.hidden.connect(self.toasts.release)
         self.toasts.undo_clicked.connect(self._on_undo)
@@ -468,9 +490,13 @@ class Application:
             log.info("Morphwheel stopped")
 
     # ----------------------------------------------------------------- settings
+    def _animations_choice(self) -> AnimationsChoice:
+        return self.settings_store.settings.animations  # RD-48, read at each show
+
     def _apply_settings(self, settings: Settings, *, at_start: bool = False) -> None:
         """Push the whole value to its owners, at start and after every change. Each owner is
         idempotent, so nothing is diffed here: the one place a new field has to be wired."""
+        apply_scheme_choice(settings.theme)  # RD-48: every surface follows the signal
         self.controller.set_trigger_key(settings.trigger_key)  # D8: at the next sample
         self.dispatcher.set_options(settings.converter_options())
         self._set_plugin_prefs(settings.plugins)
@@ -608,7 +634,11 @@ class Application:
         self._finish_onboarding()  # the user found the settings: the bubble has done its job
         if self.settings_window is None:
             self.settings_window = SettingsWindow(
-                self.settings_store, version=__version__, repository_url=REPOSITORY_URL
+                self.settings_store,
+                version=__version__,
+                repository_url=REPOSITORY_URL,
+                motion_enabled=self._motion,
+                glass=self._glass,
             )
             self.settings_window.heic_install_requested.connect(self._ask_install_heic)
             self.settings_window.heic_remove_requested.connect(self._remove_heic)

@@ -23,10 +23,17 @@ def image(
     return icon.pixmap(QSize(size, size)).toImage()
 
 
+def diagonal(img: QImage, dx: int) -> list[tuple[int, int]]:
+    """The pixels from the hub's edge to the top corner on ``dx``'s side (-1 north-west, 1
+    north-east): past the centre's marks (‖, the dot), where the slots are."""
+    c = img.width() // 2
+    return [(c + dx * t, c - t) for t in range(c // 3, c)]
+
+
 def ring_alpha(img: QImage) -> int:
-    """The ring's strength: the most opaque pixel down the top half of the middle column."""
-    x = img.width() // 2
-    return max(img.pixelColor(x, y).alpha() for y in range(img.height() // 2))
+    """The slots' strength: the most opaque pixel towards the north-west, a slot that is never the
+    lifted one (RD-49)."""
+    return max(img.pixelColor(x, y).alpha() for x, y in diagonal(img, -1))
 
 
 @pytest.mark.parametrize("size", [16, 20, 24, 25, 32, 40, 48])
@@ -38,11 +45,23 @@ def test_the_icon_paints_at_any_requested_size(size: int) -> None:
     assert img.pixelColor(size // 2, size // 2).alpha() == 0  # the hub is empty
 
 
+@pytest.mark.parametrize("size", [16, 24, 32])
+def test_the_north_east_slot_stands_out(size: int) -> None:
+    """RD-49: the app's mark in one ink: the lifted slot reaches further than the others."""
+    img = image(TrayState.NORMAL, size)
+
+    def reach(dx: int) -> int:
+        return max(
+            t for t, (x, y) in enumerate(diagonal(img, dx)) if img.pixelColor(x, y).alpha() > 128
+        )
+
+    assert reach(1) > reach(-1)
+
+
 def test_the_ink_follows_the_taskbar() -> None:
     dark = image(TrayState.NORMAL, light=False)
     light = image(TrayState.NORMAL, light=True)
-    x = dark.width() // 2
-    y = next(y for y in range(dark.height()) if dark.pixelColor(x, y).alpha() == 255)
+    x, y = next((x, y) for x, y in diagonal(dark, -1) if dark.pixelColor(x, y).alpha() == 255)
     assert dark.pixelColor(x, y).lightness() > 200  # white on a dark taskbar
     assert light.pixelColor(x, y).lightness() < 60  # near-black on a light one
 

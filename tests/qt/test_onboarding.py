@@ -12,7 +12,7 @@ from morphwheel.ui.settings_window import PAGES
 from morphwheel.ui.theme import Motion, Scheme, Theme
 from morphwheel.ui.toasts.manager import ToastManager
 from morphwheel.ui.toasts.model import STICKY, ActionKind, ToastKind, ToastModel
-from morphwheel.ui.toasts.widget import ToastWidget, stripe_color
+from morphwheel.ui.toasts.widget import ToastWidget, kind_color
 
 pytestmark = pytest.mark.usefixtures("qapp")
 
@@ -47,7 +47,8 @@ def test_the_hint_looks_like_the_app_speaking(qtbot: QtBot) -> None:
     theme = Theme.build(Scheme.DARK)
     toast = ToastWidget(BUBBLE, theme, Motion(False))
     qtbot.addWidget(toast)
-    assert stripe_color(ToastKind.HINT, theme.palette) == theme.palette.accent
+    assert kind_color(ToastKind.HINT, theme.palette) == theme.palette.accent
+    assert toast.badge.glyph == "◎"
     assert [b.text() for b in toast.buttons] == ["Got it", "Settings"]
     assert toast.model.sticky
 

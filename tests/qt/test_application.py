@@ -44,7 +44,7 @@ from morphwheel.i18n import translate
 from morphwheel.platform import autostart, system
 from morphwheel.platform.single_instance import SingleInstance
 from morphwheel.plugins.manifest import builtin_manifest
-from morphwheel.settings.model import PluginPrefs, Quality, Settings
+from morphwheel.settings.model import AnimationsChoice, PluginPrefs, Quality, Settings
 from morphwheel.settings.paths import AppPaths
 from morphwheel.settings.store import load_settings, save_settings
 from morphwheel.ui.onboarding import ONBOARDING_KEY
@@ -893,12 +893,66 @@ def test_elevated_gate(app_paths_tmp: AppPaths, choice: str, restart_ok: bool, c
         teardown_app(app)
 
 
-def test_motion_switch_follows_the_argument() -> None:
+@pytest.mark.parametrize(
+    ("flag", "choice", "windows", "expected"),
+    [
+        ("auto", "system", True, True),  # C7: Windows' switch by default
+        ("auto", "system", False, False),
+        ("auto", "on", False, True),  # RD-48: On shows motion with Windows' switch off (RDP)
+        ("auto", "off", True, False),
+        ("on", "off", False, True),  # the flag wins over the setting
+        ("off", "on", True, False),
+    ],
+)
+def test_motion_switch_reads_the_flag_then_the_setting_then_windows(
+    monkeypatch: pytest.MonkeyPatch,
+    flag: str,
+    choice: AnimationsChoice,
+    windows: bool,
+    expected: bool,
+) -> None:
+    monkeypatch.setattr(system, "animations_enabled", lambda: windows)
+    assert motion_switch(flag, lambda: choice)() is expected
+
+
+def test_the_theme_setting_reaches_every_surface_at_start_and_on_change(
+    app_paths_tmp: AppPaths, make_app: MakeApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RD-48: the app pins (or releases) Qt's app-wide scheme, which the native style, the wheel's
+    and the toasts' ``detect_scheme`` and their ``colorSchemeChanged`` handlers all follow."""
+    asked: list[str] = []
+    monkeypatch.setattr(application_module, "apply_scheme_choice", asked.append)
+    save_settings(app_paths_tmp.settings_file, Settings(theme="dark"))
+    app = make_app()
+    assert asked[-1] == "dark"  # at start, before anything is shown
+    app.settings_store.update(theme="light")
+    assert asked[-1] == "light"
+    app.settings_store.update(theme="system")
+    assert asked[-1] == "system"
+
+
+def test_the_animations_setting_reaches_the_wheel_and_the_toasts(
+    app_paths_tmp: AppPaths, make_app: MakeApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RD-48: with ``--motion auto`` the setting decides, at the next show, without a restart."""
+    monkeypatch.setattr(system, "animations_enabled", lambda: False)  # as over RDP
+    app = make_app(motion="auto")
+    assert app.window._animator._motion_enabled() is False  # Follow Windows: off
+    app.settings_store.update(animations="on")
+    assert app.window._animator._motion_enabled() is True
+    assert app.toasts._motion_enabled() is True
+    app.settings_store.update(animations="off")
+    assert app.toasts._motion_enabled() is False
+
+
+def test_motion_switch_asks_the_setting_at_each_call() -> None:
+    wanted: list[AnimationsChoice] = ["on"]
+    switch = motion_switch("auto", lambda: wanted[0])
+    assert switch() is True
+    wanted[0] = "off"
+    assert switch() is False  # a change in Settings reaches the next show without a restart
     assert parse_args([]).motion == "auto"
     assert parse_args(["--motion", "on"]).motion == "on"
-    assert motion_switch("on")() is True
-    assert motion_switch("off")() is False
-    assert motion_switch("auto") is system.animations_enabled
 
 
 # --------------------------------------------------------------------------- plugins (S6)
@@ -1034,3 +1088,13 @@ def test_windows_asking_to_close_quits_the_app(
     app.window.close()
     assert quits == [1]
     assert not app.window.isVisible()
+
+
+def test_the_app_wires_windows_glass_into_the_toasts_and_settings(make_app: MakeApp) -> None:
+    """RD-52: the real ``platform.backdrop`` reaches the ui through a ``Glass`` value (P2)."""
+    from morphwheel.platform import backdrop
+
+    app = make_app()
+    assert app._glass.available is backdrop.supported
+    assert app._glass.apply is backdrop.apply
+    assert app.toasts._glass is app._glass

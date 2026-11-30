@@ -8,11 +8,14 @@ instead (sprint S3).
 from __future__ import annotations
 
 import logging
+import sys
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from types import TracebackType
 
 LOGGER_NAME = "morphwheel"
 LOG_FILE_NAME = "morphwheel.log"
@@ -53,6 +56,41 @@ def setup_logging(log_dir: Path, *, level: int = logging.INFO, console: bool = F
     logger.setLevel(level)
     logger.propagate = False
     return log_file
+
+
+def install_crash_hooks() -> None:
+    """Write every uncaught exception to the log (audit 2026-11-30).
+
+    The installed app has no console, so a traceback from a Qt slot or a thread went nowhere.
+    PySide routes an exception raised in a slot to ``sys.excepthook``; threads use
+    ``threading.excepthook``. The earlier hooks still run, so a debug console keeps its output.
+    Ctrl+C is left alone.
+    """
+    if getattr(sys.excepthook, _HANDLER_MARK, False):
+        return  # already installed
+    logger = logging.getLogger(LOGGER_NAME)
+    earlier, earlier_thread = sys.excepthook, threading.excepthook
+
+    def on_error(
+        kind: type[BaseException], value: BaseException, trace: TracebackType | None
+    ) -> None:
+        if not issubclass(kind, KeyboardInterrupt):
+            logger.critical("uncaught exception", exc_info=(kind, value, trace))
+        earlier(kind, value, trace)
+
+    def on_thread_error(args: threading.ExceptHookArgs) -> None:
+        if args.exc_value is not None and not issubclass(args.exc_type, SystemExit):
+            name = args.thread.name if args.thread is not None else "?"
+            logger.critical(
+                "uncaught exception in thread %s",
+                name,
+                exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
+            )
+        earlier_thread(args)
+
+    setattr(on_error, _HANDLER_MARK, True)
+    sys.excepthook = on_error
+    threading.excepthook = on_thread_error
 
 
 def elapsed_ms(start_ns: int) -> float:

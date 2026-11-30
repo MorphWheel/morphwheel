@@ -4,12 +4,14 @@ Rules:
 
 - **States, by precedence:** an alert (a critical result the user hasn't looked at) over working
   over paused over normal. An alert must be seen; a paused app can still finish a job.
-- **The icon is painted, not loaded:** a ``QIconEngine`` draws the wheel (a ring of eight arcs) at
-  exactly the size the shell asks for, at any DPI, so no image-format plugin is needed. It is
+- **The icon is painted, not loaded:** a ``QIconEngine`` draws the app's mark in one ink (RD-49:
+  four slots, the north-east one lifted, the hub empty) at exactly the size the shell asks for, at
+  any DPI, so no image-format plugin is needed. It is
   white on a dark taskbar and near-black on a light one; the taskbar's mode arrives as a callable
   (``platform.system.light_taskbar``: this package imports no Win32, P2) and is re-read on every
   refresh and on a colour-scheme change.
-- **Working:** one bright arc walks around the ring, eight frames a second (phase-3 §8). With
+- **Working:** the wheel turns 45° a frame, eight frames a second, its slots dimmed and the lifted
+  one bright, so the bright slot sweeps round (phase-3 §8's walking arc, in the new mark). With
   Windows' animations off (C7) there is no timer at all: a solid dot in the centre instead. The
   timer runs only while the effective state is working and the icon is shown.
 - **Pause is a setting.** The menu's "Pause Morphwheel" asks (``pause_toggled``); the settings
@@ -29,6 +31,7 @@ Rules:
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable
 from enum import StrEnum
 
@@ -40,19 +43,24 @@ from PySide6.QtGui import (
     QIcon,
     QIconEngine,
     QPainter,
-    QPen,
     QPixmap,
 )
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from morphwheel.i18n import translate
 from morphwheel.settings.model import TriggerKey
+from morphwheel.ui.icon import LIFT_DEG, Wedge, wedge_path
 from morphwheel.ui.text import trigger_key_label
 from morphwheel.ui.theme import ThemeWatcher
 
 log = logging.getLogger("morphwheel.ui.tray")
 
-FRAMES = 8  # one bright arc per slot position (phase-3 §8)
+FRAMES = 8  # one turn in 45° steps (phase-3 §8)
+SLOTS = 4
+SLOT_R0 = 0.17  # of the size: the empty hub
+SLOT_R1 = 0.38  # the slots' outer edge
+LIFT_PX = 0.05  # how far the lifted slot stands out
+LIFT_GROW = 1.12  # and how much longer it is
 FRAME_MS = 125
 ALERT_COLOR = QColor("#C42B1C")  # phase-3 §7 critical, readable on both taskbars
 INK_ON_DARK = QColor("#FFFFFF")
@@ -77,19 +85,27 @@ def paint_wheel(
     dim = QColor(ink)
     dim.setAlphaF(DIM_ALPHA)
     size = min(rect.width(), rect.height())
-    stroke = max(1.5, size / 8)
-    inset = stroke / 2 + size * 0.06
-    ring = QRectF(rect).adjusted(inset, inset, -inset, -inset)
     busy = state is TrayState.WORKING
     base = dim if state in (TrayState.PAUSED, TrayState.WORKING) else ink
-    painter.setPen(QPen(base, stroke, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
-    for i in range(FRAMES):  # eight arcs with small gaps: the wheel
-        painter.drawArc(ring, int((90 - i * 45 - 19) * 16), 38 * 16)
-    if busy and motion:
-        painter.setPen(QPen(ink, stroke, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
-        i = frame % FRAMES
-        painter.drawArc(ring, int((90 - i * 45 - 19) * 16), 38 * 16)
+    lifted = ink if state is not TrayState.PAUSED else dim  # working: the bright slot
     centre = QRectF(rect).center()
+    turn = 45.0 * (frame % FRAMES) if busy and motion else 0.0  # clockwise
+    r0, r1 = size * SLOT_R0, size * SLOT_R1
+    step = 360 / SLOTS
+    span = step - max(16.0, math.degrees(1.2 / ((r0 + r1) / 2)))
+    painter.setPen(Qt.PenStyle.NoPen)
+    for i in range(SLOTS):  # the first one north-east, then clockwise
+        mid = LIFT_DEG - i * step - turn
+        if i == 0:
+            a = math.radians(mid)
+            off = size * LIFT_PX
+            cx, cy = centre.x() + off * math.cos(a), centre.y() - off * math.sin(a)
+            wedge = Wedge(cx, cy, r0, r1 * LIFT_GROW, mid - span / 2, span, 0.0)
+            painter.setBrush(lifted)
+        else:
+            wedge = Wedge(centre.x(), centre.y(), r0, r1, mid - span / 2, span, 0.0)
+            painter.setBrush(base)
+        painter.drawPath(wedge_path(wedge))
     if busy and not motion:  # a fixed dot (C7)
         r = size * 0.14
         painter.setPen(Qt.PenStyle.NoPen)

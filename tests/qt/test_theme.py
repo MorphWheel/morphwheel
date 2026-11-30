@@ -20,6 +20,7 @@ from morphwheel.ui.theme import (
     Scheme,
     Theme,
     accent_for,
+    apply_scheme_choice,
     detect_scheme,
     ease,
     luminance,
@@ -139,3 +140,25 @@ def test_easing_is_fast_at_the_start_slow_at_the_end_and_monotone() -> None:
     samples = [ease(i / 50) for i in range(51)]
     assert all(b >= a for a, b in itertools.pairwise(samples))
     assert all(0.0 <= s <= 1.0 for s in samples)
+
+
+class _Hints:
+    """Records what the app asks of ``QStyleHints`` (the offscreen platform ignores it)."""
+
+    def __init__(self) -> None:
+        self.calls: list[object] = []
+
+    def setColorScheme(self, scheme: Qt.ColorScheme) -> None:  # noqa: N802 (Qt's name)
+        self.calls.append(scheme)
+
+    def unsetColorScheme(self) -> None:  # noqa: N802
+        self.calls.append("unset")
+
+
+def test_a_theme_choice_pins_or_releases_the_apps_scheme() -> None:
+    """RD-48. On the Windows platform the override was proven to switch the native windows and
+    to signal only real changes (spike 2026-11-29); here, that each choice asks for its own."""
+    hints = _Hints()
+    for choice in ("light", "dark", "system"):
+        apply_scheme_choice(choice, hints)  # type: ignore[arg-type]
+    assert hints.calls == [Qt.ColorScheme.Light, Qt.ColorScheme.Dark, "unset"]

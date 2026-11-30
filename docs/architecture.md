@@ -122,7 +122,7 @@ drop) and makes the final `decide_drop`; `output_policy` names outputs (` (n)` o
 window class chain under the cursor and the pressed window's process id), `system` (elevation
 type; the source process's integrity level from that id, RD-8; the drag threshold; the animation and High Contrast
 switches; "Restart normally", RD-6), `shell` (Recycle Bin with undo, reveal in Explorer), `autostart` (the Run value, RD-23),
-`single_instance`.
+`single_instance`, `signature` (the update's signature, RD-45), `backdrop` (Mica and Acrylic, RD-52).
 
 **`engine`**: `WorkerPool` (Qt-free; a supervisor thread per worker, a shared task queue, a duplex
 pipe and the process sentinel, so a crash is seen at once); `worker_main` (one task at a time:
@@ -239,7 +239,7 @@ rows C1 to C43 (a different numbering) are in
 ## 7. Packaging and release
 
 - **PyInstaller onedir** (`packaging/pyinstaller/morphwheel.spec`): no UPX, a version resource held to
-  `__version__`, the app icon (RD-29), the builtin plugin as data, the license texts collected into
+  `__version__`, the app icon (RD-49), the builtin plugin as data, the license texts collected into
   `licenses/` (`bundle_licenses.py`, RD-33), the Qt plugins trimmed to what the app uses, and
   pillow-heif on the exclusion list (A6). `morphwheel.exe --worker-check` proves both workers
   Qt-free (A5a). Targets: GUI ≤ 70 MB and workers ≤ 35 MB of private bytes idle (T5a); the

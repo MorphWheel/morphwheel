@@ -38,6 +38,7 @@ shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 ole32 = ctypes.WinDLL("ole32", use_last_error=True)
 bcrypt = ctypes.WinDLL("bcrypt", use_last_error=True)  # CNG: the update signature (RD-45)
 crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)  # DPAPI: the release key at rest
+dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)  # the windows' glass (RD-52)
 
 # --------------------------------------------------------------------------- constants
 # Window messages and raw input (winuser.h)
@@ -238,11 +239,34 @@ class PROCESS_INFORMATION(ctypes.Structure):
     ]
 
 
+# --------------------------------------------------------------------------- DWM (RD-52)
+DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+DWMWA_WINDOW_CORNER_PREFERENCE = 33
+DWMWA_SYSTEMBACKDROP_TYPE = 38  # Windows 11 22H2 (build 22621) and later
+DWMWCP_ROUND = 2
+DWMSBT_NONE = 1
+DWMSBT_MAINWINDOW = 2  # Mica
+DWMSBT_TRANSIENTWINDOW = 3  # Acrylic
+
+
+class MARGINS(ctypes.Structure):
+    _fields_ = [
+        ("cxLeftWidth", ctypes.c_int),
+        ("cxRightWidth", ctypes.c_int),
+        ("cyTopHeight", ctypes.c_int),
+        ("cyBottomHeight", ctypes.c_int),
+    ]
+
+
 # --------------------------------------------------------------------------- signatures
 def _sig(fn: Any, restype: Any, *argtypes: Any) -> None:
     fn.restype = restype
     fn.argtypes = list(argtypes)
 
+
+# DWM: a window's backdrop, corners and dark title bar (RD-52)
+_sig(dwmapi.DwmSetWindowAttribute, ctypes.HRESULT, wt.HWND, wt.DWORD, ctypes.c_void_p, wt.DWORD)
+_sig(dwmapi.DwmExtendFrameIntoClientArea, ctypes.HRESULT, wt.HWND, POINTER(MARGINS))
 
 # Windows and the cursor
 _sig(user32.GetCursorPos, wt.BOOL, POINTER(wt.POINT))
