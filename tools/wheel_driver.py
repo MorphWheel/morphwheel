@@ -54,6 +54,12 @@ from drag_driver import (
 )
 
 APP_LOG = LOG_DIR / "morphwheel.log"
+SETTINGS_FILE = Path(os.environ.get("APPDATA", ".")) / "Morphwheel" / "settings.toml"
+TRIGGER_VKS: dict[str, tuple[int, ...]] = {
+    "shift": (VK_SHIFT,),
+    "ctrl": (dd.VK_CONTROL,),
+    "ctrl+shift": (dd.VK_CONTROL, VK_SHIFT),  # builds up to 0.2.0 only (RD-55)
+}
 FILE_PNG, FILE_PNG2, FILE_WEBP, FILE_TXT = (
     "mw-test-a.png",
     "mw-test-b.png",
@@ -241,6 +247,7 @@ class WheelRun(Run):
         super().__init__(dry_run, with_c4=False, rows=rows)
         self.timings: list[dict[str, float]] = []
         self.before: set[str] = set()  # the test folder's names before the run (C23)
+        self.trigger_vks: tuple[int, ...] | None = None  # read from the settings once
         self.kept_lines: list[Line] = []  # the app's log, kept when teardown closes it
 
     # ------------------------------------------------------------- the app instead of the probe
@@ -259,16 +266,37 @@ class WheelRun(Run):
             txt.write_text("throwaway test file for Morphwheel\n", encoding="utf-8")
         self.hashes[txt] = sha256(txt)
 
+    @staticmethod
+    def command() -> list[str]:
+        """The app from source, or the build at ``MORPHWHEEL_EXE`` (the installed one, say)."""
+        exe = os.environ.get("MORPHWHEEL_EXE")
+        return [exe, "--debug"] if exe else [sys.executable, "-m", "morphwheel", "--debug"]
+
+    def trigger(self, down: bool) -> None:
+        """Press or let go of the user's own trigger key (Settings: Shift, Ctrl or Ctrl+Shift)."""
+        if self.trigger_vks is None:
+            import tomllib
+
+            name = "shift"
+            if SETTINGS_FILE.exists():
+                name = tomllib.loads(SETTINGS_FILE.read_text("utf-8")).get("trigger_key", name)
+            if name not in TRIGGER_VKS:
+                raise Stop(f"unknown trigger key {name!r} in the settings")
+            self.trigger_vks = TRIGGER_VKS[name]
+            self.plan["trigger key"] = name
+        for vk in self.trigger_vks if down else reversed(self.trigger_vks):
+            self.inp.key(vk, down)
+
     def start_probe(self, frozen: bool) -> None:
         if frozen:
-            raise Stop("the app has no frozen build in S2")
+            raise Stop("set MORPHWHEEL_EXE to drive a frozen build")
         if APP_LOG.exists():
             APP_LOG.unlink()  # the app rotates its own log; a fresh file keeps this run alone
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = dd.SW_SHOWMINNOACTIVE
         self.probe = subprocess.Popen(
-            [sys.executable, "-m", "morphwheel", "--debug"],
+            self.command(),
             cwd=ROOT,
             creationflags=subprocess.CREATE_NEW_CONSOLE,
             startupinfo=startup,
@@ -308,7 +336,7 @@ class WheelRun(Run):
                 self.inp.glide(x + self.px(16), low)
                 time.sleep(0.15)
         shift_at = time.time()
-        self.inp.key(VK_SHIFT, True)
+        self.trigger(True)
         show = self.wait(m, "SHOW", timeout=1.5)
         if self.dry:
             return m, (x + self.px(16), y)
@@ -343,7 +371,7 @@ class WheelRun(Run):
 
     def finish(self, m: int) -> None:
         """Let go of Shift and wait for the wheel to be gone."""
-        self.inp.key(VK_SHIFT, False)
+        self.trigger(False)
         self.wait(m, "hide", timeout=1.5)
         time.sleep(0.5)
 
@@ -429,8 +457,9 @@ class WheelRun(Run):
         self.wait_enter(m, nudge=True)
         n = self.hover(m, center, "n")  # JPG: a target
         ne = self.hover(m, center, "ne")  # PNG onto a PNG: the source, disabled
+        back = self.mark()  # the wheel opens on the hub ("hub=waiting"): only a later line counts
         self.inp.glide(center[0] + self.px(4), center[1] + self.px(4))
-        hub = self.wait(m, "move", "hover: hub", timeout=1.0)
+        hub = self.wait(back, "move", "hover: hub", timeout=1.0)
         self.release("overlay")  # over the hub: rejected
         self.finish(m)
         assert self.log is not None
@@ -451,10 +480,10 @@ class WheelRun(Run):
         self.wait_enter(m, nudge=True)
         self.inp.glide(center[0], center[1] + self.px(HALO_R + 60))  # well outside the ring
         left = self.wait(m, "hide", "left_halo", timeout=1.5)
-        self.inp.key(VK_SHIFT, False)
+        self.trigger(False)
         time.sleep(0.2)
         m2 = self.mark()
-        self.inp.key(VK_SHIFT, True)
+        self.trigger(True)
         shown = self.wait(m2, "SHOW", timeout=1.5)
         if not self.dry and shown is None:
             raise Stop("no second 'wheel shown' after Shift again")
@@ -496,10 +525,16 @@ class WheelRun(Run):
     def c18_esc(self) -> None:
         m, _ = self.shift_drag(self.window, self.window, FILE_PNG)
         self.wait_enter(m, nudge=True)
+        combo = self.trigger_vks is not None and len(self.trigger_vks) > 1
+        if combo:
+            # Esc with Ctrl+Shift held is Task Manager's key: Windows takes it, the drag goes on
+            # (found 2026-11-30). The row then checks Esc after the trigger is let go.
+            self.trigger(False)
+            time.sleep(0.3)
         self.inp.tap(VK_ESCAPE)
         esc = self.wait(m, "esc", timeout=1.0)
         hid = self.wait(m, "hide", timeout=1.5)
-        self.inp.key(VK_SHIFT, False)
+        self.trigger(False)
         # Esc made Explorer cancel the drag and the app hid the wheel, so the cursor is back over
         # the item list: a release there is a plain mouse-up.
         self.release("list")

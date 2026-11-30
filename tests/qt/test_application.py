@@ -228,23 +228,20 @@ def test_settings_reach_their_owners_at_start_and_on_change(app_paths_tmp: AppPa
     """Phase-4 §6, D8 row: the key reaches the poller at once; U4: the size waits for a hide."""
     save_settings(
         app_paths_tmp.settings_file,
-        Settings(trigger_key="ctrl", wheel_size="L", paused=True, quality=Quality(55, 85, 70)),
+        Settings(wheel_size="L", paused=True, quality=Quality(55, 85, 70)),
     )
     application = Application(
         ["morphwheel", "--debug"], paths=app_paths_tmp, is_elevated=lambda: False, pool_size=1
     )
     try:
         assert application.settings_store.problems == ()
-        assert application.controller.trigger_key == "ctrl"
+        assert application.controller.trigger_key == "shift"  # the only key (RD-55)
         assert application.window.wheel_size == "L"
         assert application.controller.paused
         assert application.dispatcher.options["jpeg_quality"] == 55
 
         store = application.settings_store
-        store.update(
-            trigger_key="ctrl+shift", paused=False, quality=Quality(jpeg=10, webp=85, avif=70)
-        )
-        assert application.controller.trigger_key == "ctrl+shift"
+        store.update(paused=False, quality=Quality(jpeg=10, webp=85, avif=70))
         assert not application.controller.paused
         assert application.dispatcher.options["jpeg_quality"] == 10
 
@@ -290,8 +287,6 @@ def test_the_tray_follows_the_settings_the_jobs_and_the_alerts(
     tray = app.tray
     assert tray.state is TrayState.NORMAL
     assert tray.tooltip == "Morphwheel — Shift-drag to convert"
-    app.settings_store.update(trigger_key="ctrl")
-    assert tray.tooltip == "Morphwheel — Ctrl-drag to convert"
 
     tray.pause_toggled.emit(True)  # the menu's Pause: the store, then the controller and the tray
     assert app.controller.paused
@@ -343,10 +338,8 @@ def test_the_tray_opens_the_settings_and_they_reach_their_owners(app: Applicatio
     assert window is not None
     assert window.isVisible()
     assert window.page == "general"
-    window.trigger_key.setCurrentIndex(1)
-    window.trigger_key.activated.emit(1)  # the user picked Ctrl
-    assert app.controller.trigger_key == "ctrl"
-    assert app.tray.tooltip == "Morphwheel — Ctrl-drag to convert"
+    window.wheel_size.button(2).click()  # the user picked Large
+    assert app.settings_store.settings.wheel_size == "L"
     app.show_settings("about")  # the bubble asks for a page…
     assert app.settings_window is window  # reused
     assert window.page == "about"

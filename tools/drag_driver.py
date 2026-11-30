@@ -543,6 +543,11 @@ class Input:
         if self.dry:
             return
         try:
+            # Ctrl+Shift+Esc is Task Manager's key and cancels nothing: let those go first.
+            if VK_CONTROL in self.held and VK_SHIFT in self.held:
+                for vk in reversed(list(self.held)):
+                    self.key(vk, False)
+                time.sleep(0.1)
             if self.button:
                 self.tap(VK_ESCAPE)
                 time.sleep(0.25)

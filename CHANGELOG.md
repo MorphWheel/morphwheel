@@ -7,6 +7,14 @@ All notable changes to Morphwheel are recorded here. The format follows
 The release workflow turns a version's section into the GitHub Release notes, so a version's
 section exists before its tag, headed `## [x.y.z] - Unreleased` until the release date is set.
 
+## [0.3.0] - Unreleased
+
+### Removed
+
+- The choice of trigger key: the wheel now always opens with Shift. With Ctrl held, Esc is a
+  Windows shortcut (the Start menu, or Task Manager with Shift too), so it could not cancel a
+  drag cleanly. A saved Ctrl or Ctrl+Shift setting becomes Shift.
+
 ## [0.2.0] - 2026-11-30
 
 Updates in one click, and a new look: Windows 11 styling, spring motion, glass and a new icon.

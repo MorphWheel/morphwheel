@@ -39,11 +39,7 @@ class Keys:
         ("shift", {w.VK_SHIFT}, True),
         ("shift", {w.VK_SHIFT, w.VK_CONTROL}, True),  # inclusive
         ("shift", {w.VK_CONTROL}, False),
-        ("ctrl", {w.VK_CONTROL}, True),
-        ("ctrl", {w.VK_SHIFT}, False),
-        ("ctrl+shift", {w.VK_CONTROL, w.VK_SHIFT}, True),
-        ("ctrl+shift", {w.VK_SHIFT}, False),
-        ("ctrl+shift", set(), False),
+        ("shift", set(), False),
     ],
 )
 def test_key_table(key: TriggerKey, held: set[int], expected: bool) -> None:
@@ -113,15 +109,13 @@ def test_set_key_applies_at_the_next_sample(
 ) -> None:
     p, keys, seen, _ = poller
     keys.down.add(w.VK_SHIFT)
-    p.set_key("ctrl")
-    p._sample()
-    assert seen == []
     p.set_key("shift")
     p._sample()
     assert seen == [("changed", True)]
-    p.set_key("ctrl+shift")
-    p._sample()
-    assert seen == [("changed", True), ("changed", False)]
+    for removed in ("ctrl", "ctrl+shift"):  # RD-55: Shift is the only key
+        with pytest.raises(ValueError, match="unknown trigger key"):
+            p.set_key(removed)  # type: ignore[arg-type]
+    assert p.key == "shift"
 
 
 def test_escape_is_an_edge(

@@ -20,7 +20,7 @@ BUBBLE = onboarding_toast("shift")
 OTHER = ToastModel(ToastKind.SUCCESS, "done", "", 60_000)
 
 
-KEY_NAMES = {"shift": "Shift", "ctrl": "Ctrl", "ctrl+shift": "Ctrl+Shift"}
+KEY_NAMES = {"shift": "Shift"}
 
 
 @pytest.mark.parametrize("key", TRIGGER_KEYS)  # a new key without a name fails here

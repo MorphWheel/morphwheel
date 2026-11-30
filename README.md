@@ -60,7 +60,7 @@ Inputs: JPG, PNG, WebP, AVIF, BMP, TIFF and static GIF, plus HEIC/HEIF with the 
 actually smaller.
 
 The tray icon has *Pause Morphwheel*, *Settings…*, *Open log folder*, *About Morphwheel* and *Quit*.
-Settings cover the trigger key (Shift, Ctrl or Ctrl+Shift), the wheel size, the quality per format,
+The trigger key is Shift. Settings cover the wheel size, the quality per format,
 the Compress preset, *Start with Windows* and the plugins. The UI language follows Windows; it can
 be set in `settings.toml` (there is no picker yet).
 

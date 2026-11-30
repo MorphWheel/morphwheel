@@ -14,8 +14,6 @@ from morphwheel.settings.model import TriggerKey
 
 _KEY_LABELS: dict[str, str] = {
     "shift": QT_TRANSLATE_NOOP("Keys", "Shift"),
-    "ctrl": QT_TRANSLATE_NOOP("Keys", "Ctrl"),
-    "ctrl+shift": QT_TRANSLATE_NOOP("Keys", "Ctrl+Shift"),
 }
 
 

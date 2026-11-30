@@ -12,7 +12,7 @@ import pytest
 from morphwheel.settings.model import DEFAULTS, Compress, Quality, Settings
 from morphwheel.settings.store import INVALID_SUFFIX, load_settings, save_settings
 
-CHANGED = Settings(trigger_key="ctrl", wheel_size="L", quality=Quality(jpeg=50, webp=85, avif=70))
+CHANGED = Settings(theme="dark", wheel_size="L", quality=Quality(jpeg=50, webp=85, avif=70))
 
 
 def _document(path: Path) -> dict[str, object]:
@@ -35,7 +35,7 @@ def test_save_creates_the_folder_and_the_file_reads_back(
     assert load_settings(path).settings == CHANGED
     assert temp_files(path.parent) == []
     text = path.read_text(encoding="utf-8")
-    assert 'trigger_key = "ctrl"' in text
+    assert 'theme = "dark"' in text
     assert "[quality]" in text
 
 

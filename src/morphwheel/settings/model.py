@@ -32,11 +32,20 @@ from typing import Any, Literal, get_args
 
 SCHEMA = 1
 
-TriggerKey = Literal["shift", "ctrl", "ctrl+shift"]
+TriggerKey = Literal["shift"]
 WheelSize = Literal["S", "M", "L"]
 ThemeChoice = Literal["system", "light", "dark"]
 AnimationsChoice = Literal["system", "on", "off"]
 TRIGGER_KEYS: tuple[TriggerKey, ...] = get_args(TriggerKey)
+
+
+def _trigger_key(value: str) -> str:
+    """Shift is the only trigger (RD-55). A saved ``ctrl`` or ``ctrl+shift`` (options until
+    0.2.0) reads as ``shift``, with no problem reported."""
+    value = value.lower()
+    return "shift" if value in ("ctrl", "ctrl+shift") else value
+
+
 WHEEL_SIZES: tuple[WheelSize, ...] = get_args(WheelSize)
 THEMES: tuple[ThemeChoice, ...] = get_args(ThemeChoice)
 ANIMATIONS: tuple[AnimationsChoice, ...] = get_args(AnimationsChoice)
@@ -136,7 +145,7 @@ def parse_settings(data: Mapping[str, object]) -> Parsed:
     updates = p.table("updates")
     settings = Settings(
         schema=schema,
-        trigger_key=p.choice("trigger_key", TRIGGER_KEYS, DEFAULTS.trigger_key, str.lower),
+        trigger_key=p.choice("trigger_key", TRIGGER_KEYS, DEFAULTS.trigger_key, _trigger_key),
         wheel_size=p.choice("wheel_size", WHEEL_SIZES, DEFAULTS.wheel_size, str.upper),
         theme=p.choice("theme", THEMES, DEFAULTS.theme, str.lower),
         animations=p.choice("animations", ANIMATIONS, DEFAULTS.animations, str.lower),

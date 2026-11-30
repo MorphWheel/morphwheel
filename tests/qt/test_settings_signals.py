@@ -36,9 +36,9 @@ def test_update_sets_saves_then_signals(
         on_disk_at_signal.append(load_settings(path).settings)  # saved before the signal
 
     store.changed.connect(on_changed)
-    new = store.update(trigger_key="ctrl", quality=Quality(jpeg=60, webp=85, avif=70))
+    new = store.update(theme="dark", quality=Quality(jpeg=60, webp=85, avif=70))
     assert new == store.settings
-    assert new.trigger_key == "ctrl"
+    assert new.theme == "dark"
     assert new.quality.jpeg == 60
     assert seen == [new]
     assert on_disk_at_signal == [new]
@@ -68,7 +68,7 @@ def test_an_unread_file_is_read_again_before_the_first_write(
     """The store held the defaults as a stand-in; merging them into a file that became readable
     would replace the user's values (the S5 file 5 review). ``update`` loads again first."""
     path = tmp_path / "settings.toml"
-    save_settings(path, Settings(trigger_key="ctrl", wheel_size="L", onboarding_done=True))
+    save_settings(path, Settings(theme="dark", wheel_size="L", onboarding_done=True))
     store = SettingsStore(path)
     with unreadable(path):
         assert store.load() == DEFAULTS
@@ -76,7 +76,7 @@ def test_an_unread_file_is_read_again_before_the_first_write(
         assert store.problems[0].startswith("settings.toml: can't be read")
     with qtbot.waitSignal(store.changed, timeout=1000) as told:
         store.update(paused=True)  # readable by now
-    expected = Settings(trigger_key="ctrl", wheel_size="L", onboarding_done=True, paused=True)
+    expected = Settings(theme="dark", wheel_size="L", onboarding_done=True, paused=True)
     assert told.args == [expected]
     assert store.settings == expected
     assert not store.unread
@@ -97,16 +97,16 @@ def test_changes_made_while_the_file_is_unreadable_all_survive(
     store.save_failed.connect(failures.append)
     with unreadable(path):
         store.load()
-        store.update(trigger_key="ctrl")  # refused, in force
+        store.update(theme="dark")  # refused, in force
         store.update(paused=True)  # refused too: the first change is still there
-        assert store.settings == Settings(trigger_key="ctrl", paused=True)
+        assert store.settings == Settings(theme="dark", paused=True)
         assert len(failures) == 2
         assert store.unread
     store.update(start_with_windows=True)  # readable now: theirs, plus all three changes
     expected = Settings(
         wheel_size="L",
         onboarding_done=True,
-        trigger_key="ctrl",
+        theme="dark",
         paused=True,
         start_with_windows=True,
     )

@@ -100,8 +100,6 @@ def test_tooltips_and_precedence(qtbot: QtBot) -> None:
     tray = TrayIcon(motion_enabled=lambda: False)
     assert tray.state is TrayState.NORMAL
     assert tray.tooltip == "Morphwheel — Shift-drag to convert"
-    tray.set_trigger_key("ctrl+shift")
-    assert tray.tooltip == "Morphwheel — Ctrl+Shift-drag to convert"
     tray.set_paused(True)
     assert tray.state is TrayState.PAUSED
     assert tray.tooltip == "Morphwheel — paused"

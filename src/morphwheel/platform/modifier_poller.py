@@ -19,8 +19,9 @@ Rules:
 - **Start from "up".** ``start()`` forgets the last state, so a key that is already held is seen
   as an edge on the first sample. This matches ``GestureMachine``'s own reset on ``PointerDown``.
 - **``set_key`` takes effect at the next sample** (phase-4 §6, D8 row).
-- **Inclusive keys.** ``"shift"`` means "Shift is down", so Ctrl+Shift also counts; ``"ctrl+shift"``
-  needs both. Explorer then proposes Link, and ``force_copy`` still picks Copy.
+- **Inclusive keys.** ``"shift"`` means "Shift is down", so Ctrl+Shift also counts. Explorer then
+  proposes Link, and ``force_copy`` still picks Copy. Shift is the only key (RD-55): with Ctrl
+  held, Esc is a Windows shortcut (the Start menu; Task Manager with Shift too).
 - **Only the high bit** of ``GetAsyncKeyState`` is read. On the secure desktop, or when the
   foreground window belongs to a higher-integrity process (UIPI), it reads "up" (C9).
 - The ``QTimer`` is a ``PreciseTimer``: a coarse one may be coalesced and drift.
@@ -36,14 +37,12 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from morphwheel.platform import _win32 as w
 
-TriggerKey = Literal["shift", "ctrl", "ctrl+shift"]
+TriggerKey = Literal["shift"]
 TRIGGER_KEYS: tuple[TriggerKey, ...] = get_args(TriggerKey)
 POLL_INTERVAL_MS = 8
 
 _VKS: dict[TriggerKey, tuple[int, ...]] = {
     "shift": (w.VK_SHIFT,),
-    "ctrl": (w.VK_CONTROL,),
-    "ctrl+shift": (w.VK_CONTROL, w.VK_SHIFT),
 }
 
 KeyReader = Callable[[int], bool]  # vk -> physically down

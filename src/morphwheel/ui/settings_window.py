@@ -114,7 +114,6 @@ from morphwheel.settings.model import (
     LONGEST_SIDE_RANGE,
     QUALITY_RANGE,
     THEMES,
-    TRIGGER_KEYS,
     WHEEL_SIZES,
     AnimationsChoice,
     Settings,
@@ -127,7 +126,6 @@ from morphwheel.ui.dialogs import bring_to_front
 from morphwheel.ui.icon import render_app_icon
 from morphwheel.ui.motion import PAGE, easing
 from morphwheel.ui.symbols import SYMBOL_PX, Symbol, symbol_icon
-from morphwheel.ui.text import trigger_key_label
 from morphwheel.ui.theme import NO_GLASS, Glass, Scheme, luminance, readable_fill
 
 log = logging.getLogger("morphwheel.ui.settings")
@@ -540,18 +538,6 @@ class SettingsWindow(QWidget):
         page = QWidget()
         column = _page_column(page)
         card = _Card()
-        self.trigger_key = QComboBox()
-        self.trigger_key.addItems([trigger_key_label(k) for k in TRIGGER_KEYS])  # before connect
-        self.trigger_key.activated.connect(self._on_trigger_key)  # user picks only
-        self.trigger_key.setMinimumWidth(CONTROL_MIN_WIDTH)
-        card.add_row(
-            _SettingRow(
-                translate("Settings", "Trigger key"),
-                translate("Settings", "Press it while you drag a file to open the wheel."),
-                self.trigger_key,
-            )
-        )
-
         sizes = QWidget()
         sizes_row = QHBoxLayout(sizes)
         sizes_row.setContentsMargins(0, 0, 0, 0)
@@ -604,7 +590,7 @@ class SettingsWindow(QWidget):
         tip = _secondary(
             translate(
                 "Settings",
-                "Tip: press the trigger key after you start dragging. Pressing Shift before "
+                "Tip: press Shift after you start dragging. Pressing Shift before "
                 "clicking selects a range of files in File Explorer.",
             )
         )
@@ -831,7 +817,7 @@ class SettingsWindow(QWidget):
         blurb = QLabel(
             translate(
                 "Settings",
-                "Drag a file in File Explorer, press the trigger key, and drop it on a format. "
+                "Drag a file in File Explorer, press Shift, and drop it on a format. "
                 "Open source under the MIT license.",
             )
         )
@@ -1153,7 +1139,6 @@ class SettingsWindow(QWidget):
 
     def _load(self, settings: Settings) -> None:
         """Every control except the one being edited; see the module docstring."""
-        self.trigger_key.setCurrentIndex(TRIGGER_KEYS.index(settings.trigger_key))
         button = self.wheel_size.button(WHEEL_SIZES.index(settings.wheel_size))
         if button is not None:
             button.setChecked(True)
@@ -1197,9 +1182,6 @@ class SettingsWindow(QWidget):
         self.info_bar.setVisible(bool(text))
 
     # ----------------------------------------------------------------- the controls → the store
-    def _on_trigger_key(self, index: int) -> None:
-        self._store.update(trigger_key=TRIGGER_KEYS[index])
-
     def _on_wheel_size(self, button: QAbstractButton) -> None:
         size: WheelSize = WHEEL_SIZES[self.wheel_size.id(button)]
         self._store.update(wheel_size=size)

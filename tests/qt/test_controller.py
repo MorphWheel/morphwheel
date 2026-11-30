@@ -308,13 +308,14 @@ def test_pause_ends_the_gesture_and_ignores_presses(rig: Rig) -> None:
 
 
 def test_trigger_key_and_stop(rig: Rig) -> None:
-    rig.controller.set_trigger_key("ctrl")
+    with pytest.raises(ValueError, match="unknown trigger key"):
+        rig.controller.set_trigger_key("ctrl")  # type: ignore[arg-type]  # RD-55: Shift only
     rig.press()
     rig.move_by(10, 0)
-    rig.shift(True)
-    assert rig.state is State.DRAGGING  # Shift is no longer the trigger
     rig.keys.down.add(w.VK_CONTROL)
     rig.sample()
+    assert rig.state is State.DRAGGING  # Ctrl is not a trigger
+    rig.shift(True)
     assert rig.state is State.WHEEL_OPEN
     rig.controller.stop()
     assert rig.monitor.stopped == 1

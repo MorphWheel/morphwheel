@@ -38,7 +38,7 @@ def test_defaults_are_the_products() -> None:
         == DEFAULTS
     )
     assert SCHEMA == 1
-    assert TRIGGER_KEYS == ("shift", "ctrl", "ctrl+shift")  # D8: no Alt
+    assert TRIGGER_KEYS == ("shift",)  # RD-55: Shift only
     assert WHEEL_SIZES == ("S", "M", "L")
 
 
@@ -63,7 +63,6 @@ def test_converter_options_use_the_converters_keys() -> None:
 
 def test_round_trip_through_real_toml() -> None:
     settings = Settings(
-        trigger_key="ctrl+shift",
         wheel_size="L",
         start_with_windows=True,
         paused=True,
@@ -152,8 +151,9 @@ def test_problems_accumulate_and_the_good_fields_survive() -> None:
 @pytest.mark.parametrize(
     ("key", "value", "expected"),
     [
-        ("trigger_key", "Ctrl", "ctrl"),
-        ("trigger_key", " CTRL+SHIFT ", "ctrl+shift"),
+        ("trigger_key", "SHIFT", "shift"),
+        ("trigger_key", "Ctrl", "shift"),  # an option until 0.2.0 (RD-55)
+        ("trigger_key", " CTRL+SHIFT ", "shift"),  # an option until 0.2.0 (RD-55)
         ("wheel_size", "m", "M"),
         ("wheel_size", "l", "L"),
         ("theme", "Dark", "dark"),
@@ -189,7 +189,7 @@ def test_the_model_is_frozen_and_hashable() -> None:
 def test_theme_and_animations_follow_windows_by_default() -> None:
     """RD-48: C7 stays the default; a file from before RD-48 (no such keys) reads the same."""
     assert (DEFAULTS.theme, DEFAULTS.animations) == ("system", "system")
-    parsed = parse_settings({"trigger_key": "ctrl"})
+    parsed = parse_settings({"trigger_key": "shift"})
     assert (parsed.settings.theme, parsed.settings.animations) == ("system", "system")
     assert parsed.problems == ()
     chosen = parse_settings({"theme": "light", "animations": "on"}).settings

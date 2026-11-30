@@ -37,7 +37,6 @@ pytestmark = pytest.mark.usefixtures("qapp")
 
 URL = "https://example.invalid/morphwheel"
 CHANGED = Settings(
-    trigger_key="ctrl",
     wheel_size="L",
     theme="dark",
     animations="on",
@@ -82,7 +81,7 @@ def saves(monkeypatch: pytest.MonkeyPatch) -> list[Settings]:
 def test_the_controls_show_the_store(window: SettingsWindow) -> None:
     assert window.isVisible()
     assert window.page == "general"
-    assert window.trigger_key.currentText() == "Ctrl"
+    assert not hasattr(window, "trigger_key")  # RD-55: Shift is the only key, so no row
     assert window.wheel_size.checkedId() == 2  # L
     assert window.theme.currentText() == "Dark"  # RD-48
     assert window.animations.currentText() == "On"
@@ -111,9 +110,6 @@ def test_appearance_offers_follow_windows_first(window: SettingsWindow) -> None:
 def test_each_control_writes_its_field_once(
     window: SettingsWindow, store: SettingsStore, saves: list[Settings]
 ) -> None:
-    window.trigger_key.setCurrentIndex(0)
-    window.trigger_key.activated.emit(0)  # the user picked Shift
-    assert store.settings.trigger_key == "shift"
     window.wheel_size.button(0).click()  # Small
     assert store.settings.wheel_size == "S"
     window.start_with_windows.click()
@@ -125,7 +121,7 @@ def test_each_control_writes_its_field_once(
     assert store.settings.theme == "light"
     window.animations.activated.emit(0)  # Follow Windows
     assert store.settings.animations == "system"
-    assert len(saves) == 6
+    assert len(saves) == 5
     on_disk = load_settings(store.path).settings
     assert on_disk == store.settings
     assert on_disk.quality == CHANGED.quality  # untouched fields survive
@@ -169,14 +165,12 @@ def test_a_change_from_elsewhere_refreshes_without_writing(
     window.open_and_raise()
     assert window.jpeg_quality.value == 1  # …the show catches up
     store.update(
-        trigger_key="ctrl+shift",
         wheel_size="M",
         theme="system",
         animations="off",
         quality=Quality(10, 20, 30),
     )
     assert len(saves) == 2  # the two updates; the refreshes wrote nothing
-    assert window.trigger_key.currentIndex() == 2
     assert window.theme.currentIndex() == 0
     assert window.animations.currentText() == "Off"
     assert window.wheel_size.checkedId() == 1
@@ -194,10 +188,10 @@ def test_a_refresh_never_fights_an_edit(window: SettingsWindow, store: SettingsS
     row = window.jpeg_quality
     row.slider.setSliderDown(True)
     row.slider.setValue(42)
-    store.update(trigger_key="shift")  # …while another owner writes
+    store.update(theme="light")  # …while another owner writes
     assert window.longest_side.cleanText() == "30"  # untouched
     assert row.value == 42  # a held slider keeps the user's value
-    assert window.trigger_key.currentIndex() == 0  # the rest refreshed
+    assert window.theme.currentText() == "Light"  # the rest refreshed
     row.slider.setSliderDown(False)
     row.slider.sliderReleased.emit()
     assert store.settings.quality.jpeg == 42
@@ -255,8 +249,8 @@ def test_esc_hides_and_the_one_window_comes_back(window: SettingsWindow) -> None
     assert not window.isVisible()
     window.open_and_raise()
     window.select_page("general")
-    window.trigger_key.setFocus()
-    QTest.keyClick(window.trigger_key, Qt.Key.Key_Escape)
+    window.theme.setFocus()
+    QTest.keyClick(window.theme, Qt.Key.Key_Escape)
     assert not window.isVisible()
     window.open_and_raise()
     assert window.isVisible()
@@ -545,15 +539,13 @@ def test_under_high_contrast_cards_outline_and_text_is_full_strength(
 
 def test_tab_walks_the_general_page_in_reading_order(window: SettingsWindow) -> None:
     window.select_page("general")
-    window.trigger_key.setFocus()
-    order = [window.trigger_key]
-    for _ in range(3):
-        widget = window.focusWidget()
-        assert widget is not None
-        QTest.keyClick(widget, Qt.Key.Key_Tab)
-        order.append(window.focusWidget())
-    assert order[1] is window.size_picker  # one stop for the three sizes (RD-48)
-    assert order[2] is window.start_with_windows
+    window.size_picker.setFocus()
+    order = [window.size_picker]  # one stop for the three sizes (RD-48)
+    widget = window.focusWidget()
+    assert widget is not None
+    QTest.keyClick(widget, Qt.Key.Key_Tab)
+    order.append(window.focusWidget())
+    assert order[1] is window.start_with_windows
 
 
 def test_the_about_page_shows_the_icon_the_version_and_the_settings_file(
