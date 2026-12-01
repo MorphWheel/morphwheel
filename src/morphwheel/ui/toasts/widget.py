@@ -19,8 +19,10 @@ Rules:
   from a fresh theme and never re-themed.
 - **The countdown is on the close button (RD-60).** A toast that closes by itself shows a ring
   around its ✕ that empties as the time runs out; the pointer over the toast stops it, and it
-  goes on from where it was (never under ``MIN_PAUSE_MS``). A sticky toast has no ring. With
-  animations off the ring moves once a second: it is information, like the batch bar.
+  goes on from where it was (never under ``MIN_PAUSE_MS``). A sticky toast has no ring. The
+  ring is redrawn every ``COUNTDOWN_FRAME_MS`` whatever the Animations setting says (RD-64):
+  it is a clock, not decoration, and a clock that jumps once a second reads as broken. Both
+  of its timers are precise ones, so the ring is empty exactly when the toast leaves.
 - **Undo asks first, inside the toast (RD-60).** An action that carries a ``ToastConfirm`` turns
   the toast into its question: the title and body change, the buttons become the two answers,
   and a ``CONFIRM_MS`` countdown runs. The accepting answer fires the action and closes the
@@ -111,8 +113,8 @@ TITLE_PX = 15
 BODY_PX = 13
 BAR_HEIGHT = 6
 MIN_PAUSE_MS = 1_000  # the time left after a hover never drops under this
-RING_FRAME_MS = 33  # the countdown ring and the working ring, while animations are on
-RING_STEP_MS = 1_000  # the countdown ring's step while they are off
+RING_FRAME_MS = 33  # the working ring, while animations are on
+COUNTDOWN_FRAME_MS = 16  # the countdown ring, always (RD-64): about a frame of a 60 Hz screen
 SPIN_DEG = 12.0  # the working ring's turn per frame: a turn in about a second
 
 _RUNNING = QVariantAnimation.State.Running
@@ -197,11 +199,13 @@ class ToastWidget(QWidget):
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)  # a coarse one may be 5 % late
         self._timer.timeout.connect(self._on_timeout)
         self._total_ms = model.duration_ms  # the countdown now running: the toast's or CONFIRM_MS
         self._remaining_ms = model.duration_ms
         self._ring = QTimer(self)  # redraws the countdown ring while the time runs
-        self._ring.setInterval(RING_FRAME_MS if motion.enabled else RING_STEP_MS)
+        self._ring.setInterval(COUNTDOWN_FRAME_MS)
+        self._ring.setTimerType(Qt.TimerType.PreciseTimer)
         self._ring.timeout.connect(self._show_countdown)
         self._show_countdown()
 

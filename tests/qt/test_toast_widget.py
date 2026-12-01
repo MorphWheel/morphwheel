@@ -549,6 +549,32 @@ def test_it_sinks_while_it_fades_out(qtbot: QtBot) -> None:
     assert not toast.isVisible()
 
 
+@pytest.mark.parametrize("motion", [True, False])
+def test_the_countdown_ring_moves_every_frame_whatever_the_animations_setting(
+    qtbot: QtBot, motion: bool
+) -> None:
+    """RD-64: the ring is a clock. With animations off it used to jump once a second."""
+    from PySide6.QtCore import QEvent
+
+    toast = make(RESULT, motion=motion)
+    qtbot.addWidget(toast)
+    toast.appear()
+    toast.start_countdown()
+    qtbot.wait(50)  # the test screen's pointer sits where the toast opens: that is a hover
+    QApplication.sendEvent(toast, QEvent(QEvent.Type.Leave))
+    assert toast.counting_down
+    seen: set[float] = set()
+
+    def several_steps() -> None:
+        fraction = toast.close_button.fraction
+        assert fraction is not None
+        seen.add(fraction)
+        assert len(seen) >= 5
+
+    qtbot.waitUntil(several_steps, timeout=600)  # five redraws well inside one old step
+    assert max(seen) - min(seen) < 0.2  # small steps, not a jump
+
+
 def test_the_working_ring_turns_only_with_motion(qtbot: QtBot) -> None:
     turning = make(working_toast(1, "WebP", name="a.png"), motion=True)
     qtbot.addWidget(turning)
