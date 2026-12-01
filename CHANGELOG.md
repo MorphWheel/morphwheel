@@ -7,7 +7,7 @@ All notable changes to Morphwheel are recorded here. The format follows
 The release workflow turns a version's section into the GitHub Release notes, so a version's
 section exists before its tag, headed `## [x.y.z] - Unreleased` until the release date is set.
 
-## [0.3.0] - Unreleased
+## [0.3.0] - 2026-12-01
 
 ### Added
 
@@ -167,5 +167,6 @@ The first release: image conversion from File Explorer, with no app window in th
 - The release is unsigned until the code-signing application is approved; verify the installer
   with `SHA256SUMS.txt` from the release page.
 
+[0.3.0]: https://github.com/MorphWheel/morphwheel/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/MorphWheel/morphwheel/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/MorphWheel/morphwheel/releases/tag/v0.1.0
