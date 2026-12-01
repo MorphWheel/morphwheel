@@ -15,14 +15,24 @@ from pytestqt.qtbot import QtBot
 from conftest import render_widget
 from morphwheel.ui.theme import Glass, Motion, Scheme, Theme, contrast
 from morphwheel.ui.toasts.model import (
+    CONFIRM_MS,
     ActionKind,
     Progress,
     ToastAction,
+    ToastConfirm,
     ToastKind,
     ToastModel,
+    undo_action,
     working_toast,
 )
-from morphwheel.ui.toasts.widget import BADGE_PX, RISE_PX, ToastWidget, kind_color
+from morphwheel.ui.toasts.widget import (
+    BADGE_PX,
+    EXIT_PX,
+    MIN_PAUSE_MS,
+    RISE_PX,
+    ToastWidget,
+    kind_color,
+)
 
 pytestmark = pytest.mark.usefixtures("qapp")
 
@@ -125,15 +135,20 @@ def test_the_look_per_scheme(qtbot: QtBot, scheme: Scheme) -> None:
 
 
 def test_kind_colors_follow_the_kind() -> None:
-    p = Theme.build(Scheme.LIGHT).palette
-    assert kind_color(ToastKind.WORKING, p) == p.accent
-    assert kind_color(ToastKind.WARNING, p) == p.caution
-    assert kind_color(ToastKind.ERROR, p) == p.critical
-    assert kind_color(ToastKind.INFO, p) == p.text_secondary
+    theme = Theme.build(Scheme.LIGHT)
+    p = theme.palette
+    assert kind_color(ToastKind.WORKING, theme).name() == "#ff5533"  # the mark's coral (RD-60)
+    assert kind_color(ToastKind.HINT, theme).name() == "#ff5533"
+    assert kind_color(ToastKind.WARNING, theme) == p.caution
+    assert kind_color(ToastKind.ERROR, theme) == p.critical
+    assert kind_color(ToastKind.INFO, theme) == p.text_secondary
+    hc = Theme.build(Scheme.HIGH_CONTRAST)  # no brand colour there: the system's highlight
+    assert kind_color(ToastKind.WORKING, hc) == hc.palette.accent
 
 
 def test_the_first_action_is_the_primary_one(qtbot: QtBot) -> None:
-    """RD-48: the first button is filled with the accent; High Contrast keeps the system look."""
+    """RD-60: the first button is a pill in the mark's coral under its dark ink, whatever the
+    system accent is; High Contrast keeps the system look."""
     toast = make(scheme=Scheme.DARK)
     qtbot.addWidget(toast)
     names = [b.objectName() for b in toast.buttons]
@@ -145,7 +160,9 @@ def test_the_first_action_is_the_primary_one(qtbot: QtBot) -> None:
             theme = Theme.build(scheme, accent=QColor(base))
             t = ToastWidget(SUCCESS, theme, Motion(False))
             qtbot.addWidget(t)
-            assert contrast(t.primary_fill, theme.palette.text_on_accent) >= 4.5, (scheme, base)
+            assert t.primary_fill.name() == "#ff5533"
+            assert contrast(t.primary_fill, t.primary_text) >= 4.5, (scheme, base)
+            assert contrast(t.primary_fill.lighter(110), t.primary_text) >= 4.5  # hovered
     hc = make(scheme=Scheme.HIGH_CONTRAST)
     qtbot.addWidget(hc)
     assert all(b.objectName() != "primary" for b in hc.buttons)
@@ -310,7 +327,7 @@ def test_an_offer_is_not_drawn_as_a_success() -> None:
 
     theme = Theme.build(Scheme.LIGHT, accent=QColor("#0078D4"))
     offer = ToastWidget(heic_offer_toast(9_400_000), theme, Motion(False))
-    assert offer.badge.glyph == "◎"
+    assert offer.badge.glyph == "i"
     assert offer.model.duration_ms > 0  # the kind changes the look only: the offer still times out
 
 
@@ -370,3 +387,229 @@ def test_a_toast_jumps_to_another_screen_and_keeps_gliding_to_the_same_spot(
     toast.place(QPoint(2100, 120))
     assert toast.pos() == QPoint(2100, 120)  # jumped
     assert toast.settled
+
+
+# --------------------------------------------------------------------------- RD-60
+UNDO = undo_action("job", 1, "a.jpg")
+RESULT = ToastModel(
+    ToastKind.SUCCESS,
+    "Converted to JPG",
+    "a.jpg · 1 KB → 1 KB",
+    60_000,
+    (ACTIONS[0], UNDO),
+)
+
+
+def test_the_countdown_is_a_ring_on_the_close_button(qtbot: QtBot) -> None:
+    toast = make(RESULT)
+    qtbot.addWidget(toast)
+    toast.appear()
+    assert toast.close_button.fraction == 1.0  # full before the time starts
+    toast.start_countdown()
+    assert toast.counting_down
+    fraction = toast.countdown_fraction
+    assert fraction is not None
+    assert 0.9 < fraction <= 1.0
+    image = render(toast)
+    ring = toast.close_button.geometry()
+    top = image.pixelColor(ring.center().x() - 3, ring.top() + 3)  # on the ring, near 12 o'clock
+    assert top.red() > 200
+    assert top.blue() < 120
+    sticky = make(ToastModel(ToastKind.CRITICAL, "changed", "x", 0))
+    qtbot.addWidget(sticky)
+    sticky.appear()
+    sticky.start_countdown()
+    assert sticky.countdown_fraction is None
+    assert sticky.close_button.fraction is None  # a toast that stays has no ring
+    assert not sticky.counting_down
+
+
+def test_the_pointer_over_the_toast_stops_the_countdown(qtbot: QtBot) -> None:
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QEnterEvent
+
+    toast = make(RESULT)
+    qtbot.addWidget(toast)
+    toast.appear()
+    toast.start_countdown()
+    point = QPointF(5, 5)
+    QApplication.sendEvent(toast, QEnterEvent(point, point, point))
+    assert not toast.counting_down
+    held = toast.countdown_fraction
+    assert held is not None
+    assert held > 0.9
+    assert toast.close_button.fraction == held  # the ring stands still
+    toast.start_countdown()  # a relayout must not restart it under the pointer
+    assert not toast.counting_down
+    QApplication.sendEvent(toast, QEvent(QEvent.Type.Leave))
+    assert toast.counting_down
+    short = make(ToastModel(ToastKind.INFO, "t", "b", 20))
+    qtbot.addWidget(short)
+    short.appear()
+    short.start_countdown()
+    QApplication.sendEvent(short, QEnterEvent(point, point, point))
+    assert short._remaining_ms == MIN_PAUSE_MS  # never less than a second after a hover
+
+
+def test_undo_asks_inside_the_toast_before_anything_happens(qtbot: QtBot) -> None:
+    toast = make(RESULT)
+    qtbot.addWidget(toast)
+    toast.appear()
+    toast.start_countdown()
+    fired: list[object] = []
+    toast.action_clicked.connect(fired.append)
+    height = toast.height()
+    with qtbot.waitSignal(toast.resized, timeout=1000):
+        toast.buttons[1].click()
+    assert fired == []  # nothing goes to the Recycle Bin on the first click
+    assert toast.asking
+    assert toast.isVisible()
+    assert not toast.dismissing
+    assert toast._title.text() == "Move a.jpg to the Recycle Bin?"
+    assert toast._body.text() == "The original stays where it is."
+    assert toast.badge.glyph == "?"
+    assert not toast.buttons[0].isVisible()
+    assert [b.text() for b in toast.confirm_buttons] == ["Move to Recycle Bin", "Keep it"]
+    assert all(b.focusPolicy() == Qt.FocusPolicy.NoFocus for b in toast.confirm_buttons)
+    assert toast.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
+    assert QApplication.topLevelWidgets().count(toast) == 1  # no second window
+    assert toast.counting_down
+    assert toast._total_ms == CONFIRM_MS
+    assert toast.height() >= height
+
+    toast.confirm_buttons[1].click()  # Keep it
+    assert fired == []
+    assert not toast.asking
+    assert toast._title.text() == "Converted to JPG"
+    assert toast.badge.glyph == "✓"
+    assert toast.buttons[1].isVisible()
+    assert toast.confirm_buttons == []
+    assert toast.counting_down
+    assert toast._total_ms == 60_000
+    assert toast.height() == height
+
+    toast.buttons[1].click()
+    toast.confirm_buttons[0].click()  # Move to Recycle Bin
+    toast.confirm_buttons[0].click()  # a second click does nothing
+    assert fired == [UNDO]  # the action that asked, once
+    assert not toast.isVisible()
+
+
+def test_an_unanswered_question_goes_back_to_the_result(qtbot: QtBot) -> None:
+    toast = make(RESULT)
+    qtbot.addWidget(toast)
+    toast.appear()
+    fired: list[object] = []
+    toast.action_clicked.connect(fired.append)
+    toast.buttons[1].click()
+    assert toast.asking
+    toast._on_timeout()  # the question's ten seconds ran out
+    assert fired == []
+    assert not toast.asking
+    assert toast.isVisible()
+    assert toast.counting_down
+    toast.buttons[1].click()
+    toast.close_button.click()  # ✕ while asking closes the toast and undoes nothing
+    assert fired == []
+    assert not toast.isVisible()
+
+
+def test_a_question_fades_in_with_motion_and_is_instant_without(qtbot: QtBot) -> None:
+    moving = make(RESULT, motion=True)
+    qtbot.addWidget(moving)
+    moving.appear()
+    moving.settle()
+    moving.buttons[1].click()
+    assert not moving.settled
+    assert moving._content.graphicsEffect() is not None
+    moving.settle()
+    assert moving._content.graphicsEffect() is None  # removed when the fade ends
+    still = make(RESULT, motion=False)
+    qtbot.addWidget(still)
+    still.appear()
+    still.buttons[1].click()
+    assert still.settled
+    assert still._content.graphicsEffect() is None
+
+
+def test_it_sinks_while_it_fades_out(qtbot: QtBot) -> None:
+    toast = make(motion=True)
+    qtbot.addWidget(toast)
+    toast.place(QPoint(100, 200))
+    toast.appear()
+    toast.settle()
+    toast.dismiss()
+    toast._fade.setCurrentTime(toast._fade.duration() // 2)
+    assert 0.0 < toast.windowOpacity() < 1.0
+    assert 200 < toast.pos().y() <= 200 + EXIT_PX
+    assert toast.windowOpacity() > 0.5  # an ease-in: it leaves slowly at first
+    toast.place(QPoint(100, 120))  # a relayout can't pull a leaving toast back
+    assert toast.pos().y() >= 200
+    toast.settle()
+    assert not toast.isVisible()
+
+
+def test_the_working_ring_turns_only_with_motion(qtbot: QtBot) -> None:
+    turning = make(working_toast(1, "WebP", name="a.png"), motion=True)
+    qtbot.addWidget(turning)
+    turning.appear()
+    assert turning.badge.spinning
+    turning.drop()
+    assert not turning.badge.spinning  # nothing ticks behind a hidden toast
+    quiet = make(working_toast(1, "WebP", name="a.png"), motion=False)
+    qtbot.addWidget(quiet)
+    quiet.appear()
+    assert not quiet.badge.spinning
+    done = make(motion=True)
+    qtbot.addWidget(done)
+    done.appear()
+    assert not done.badge.spinning
+
+
+def test_a_note_from_the_app_wears_the_mark(qtbot: QtBot) -> None:
+    """RD-60: the hint's badge is the app's own mark; High Contrast draws an outlined i."""
+    hint = make(ToastModel(ToastKind.HINT, "Morphwheel is running", "b", 0), scheme=Scheme.LIGHT)
+    qtbot.addWidget(hint)
+    hint.appear()
+    badge = hint.badge.geometry()
+    plate = render(hint).pixelColor(badge.left() + 3, badge.center().y())
+    assert plate.name() == "#ff5533"
+    hc = make(ToastModel(ToastKind.HINT, "t", "b", 0), scheme=Scheme.HIGH_CONTRAST)
+    qtbot.addWidget(hc)
+    hc.appear()
+    badge = hc.badge.geometry()
+    assert render(hc).pixelColor(badge.left() + 3, badge.center().y()).name() != "#ff5533"
+
+
+def test_a_confirm_is_data() -> None:
+    confirm = ToastConfirm("t", "b", "yes", "no")
+    action = ToastAction(ActionKind.UNDO, "Undo", "job", confirm)
+    assert action.confirm is confirm
+    assert ToastAction(ActionKind.DISMISS, "Got it").confirm is None
+
+
+def test_three_buttons_and_a_wrapped_question_fit(qtbot: QtBot) -> None:
+    """Seen in the RD-60 renders: "Skip this version" was cut, and a question whose title
+    wrapped kept the result's height, cutting its buttons."""
+    from morphwheel.ui.toasts.model import update_available_toast
+
+    for scheme in (Scheme.LIGHT, Scheme.HIGH_CONTRAST):
+        offer = make(update_available_toast("0.3.1", "https://example.invalid"), scheme=scheme)
+        qtbot.addWidget(offer)
+        offer.appear()
+        wanted = sum(b.sizeHint().width() + 6 for b in offer.buttons)
+        row = offer._actions_row.layout()
+        assert row is not None
+        indent = row.contentsMargins().left()
+        assert indent == (BADGE_PX + 12 if wanted <= 360 - 16 - 12 - BADGE_PX - 12 else 0)
+    long_name = undo_action("job", 1, "a very long holiday photo name 2026.jpg")
+    toast = make(ToastModel(ToastKind.SUCCESS, "Converted to JPG", "x", 60_000, (long_name,)))
+    qtbot.addWidget(toast)
+    toast.appear()
+    height = toast.height()
+    toast.buttons[0].click()
+    assert toast._title.height() > toast._title.fontMetrics().height() * 2  # it wrapped
+    assert toast.height() > height
+    row = toast.confirm_buttons[0].parentWidget()
+    assert row is not None
+    assert row.geometry().bottom() <= toast.height() - 12  # the answers are inside the toast

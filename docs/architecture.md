@@ -239,7 +239,7 @@ rows C1 to C43 (a different numbering) are in
 ## 7. Packaging and release
 
 - **PyInstaller onedir** (`packaging/pyinstaller/morphwheel.spec`): no UPX, a version resource held to
-  `__version__`, the app icon (RD-49), the builtin plugin as data, the license texts collected into
+  `__version__`, the app icon (RD-58), the builtin plugin as data, the license texts collected into
   `licenses/` (`bundle_licenses.py`, RD-33), the Qt plugins trimmed to what the app uses, and
   pillow-heif on the exclusion list (A6). `morphwheel.exe --worker-check` proves both workers
   Qt-free (A5a). Targets: GUI ≤ 70 MB and workers ≤ 35 MB of private bytes idle (T5a); the

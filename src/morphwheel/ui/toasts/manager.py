@@ -6,6 +6,7 @@ Rules (phase-3 §5, and the S5 review):
   geometry), stacked upward, at most ``MAX_VISIBLE`` at a time; the oldest non-sticky toast makes
   room. The manager owns every toast's final position; the widgets only animate towards it.
 - No focus, no activation (see ``widget.py``). ✕ dismisses; a button acts once and dismisses.
+  Undo asks first, inside its toast (RD-60): the signal fires only after the answer.
 - A toast shown with a ``key`` replaces the toast that carries the same key: the working toast of
   a job gives way to its result. A working toast the user dismissed stays dismissed: later
   progress for that key shows nothing until the result arrives.
@@ -56,6 +57,8 @@ class ToastManager(QObject):
     update_clicked = Signal()  # RD-43: download, verify, install
     release_notes_clicked = Signal(str)  # the release page
     skip_version_clicked = Signal(str)  # the version to skip
+    help_clicked = Signal()  # RD-57: the "How to use" window
+    resume_clicked = Signal()  # RD-57: the paused note's Resume
 
     def __init__(
         self,
@@ -208,6 +211,7 @@ class ToastManager(QObject):
         toast.key = key
         toast.dismissed.connect(self._on_dismissed)
         toast.action_clicked.connect(self._on_action)
+        toast.resized.connect(self._on_resized)
         self._visible.append(toast)
         self._relayout(screen)
         toast.appear()
@@ -234,6 +238,10 @@ class ToastManager(QObject):
             self.release_notes_clicked.emit(str(action.payload))
         elif action.kind is ActionKind.SKIP_VERSION:
             self.skip_version_clicked.emit(str(action.payload))
+        elif action.kind is ActionKind.HELP:
+            self.help_clicked.emit()
+        elif action.kind is ActionKind.RESUME:
+            self.resume_clicked.emit()
         # DISMISS: nothing to route; the widget dismisses itself after any action
 
     def _on_dismissed(self, toast: object) -> None:
@@ -246,9 +254,14 @@ class ToastManager(QObject):
             if toast.key is not None:
                 self.closed.emit(toast.key)  # last: a slot may show or dismiss toasts itself
 
+    def _on_resized(self) -> None:
+        """A toast changed its own height (Undo's question, RD-60): restack around it."""
+        self._relayout(None)
+
     def _remove(self, toast: ToastWidget) -> None:
         toast.dismissed.disconnect(self._on_dismissed)
         toast.action_clicked.disconnect(self._on_action)
+        toast.resized.disconnect(self._on_resized)
         self._visible.remove(toast)
         toast.drop()
         toast.deleteLater()

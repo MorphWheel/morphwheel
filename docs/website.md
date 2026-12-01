@@ -27,8 +27,24 @@ duration and percentages in `styles.css`, and the captions under the stage run o
 The stage is a 1000 by 600 design-pixel space (`--u`, through a container query), so it scales as
 one picture. With reduced motion the loop stops on the moment before the drop.
 
-The page links to `releases/latest` and never names a version, so a release needs no site change.
-Keep its claims in step with `README.md`: the promises, the formats, the install notes.
+## The download (RD-61)
+
+Every download button is a **direct link to the installer** of one named version, and the version
+and the size are said beside it, so a visitor never has to find the right file on GitHub. The
+GitHub release page (`releases/latest`) is the second way, linked under the hero's button and in
+the install note. The page has no script, so these are written into `index.html`; after a release
+is **published**, move them together and push:
+
+```powershell
+.venv\Scripts\python.exe tools\site_version.py 0.3.1 --size-mb 25
+```
+
+`tests/unit/test_site.py` holds the page to one version (never newer than the app's), direct
+links on all three buttons, structured data that matches, and a FAQ that is the same in both
+places. Push the page only once the release it names is published: until then its buttons point
+at a file that doesn't exist.
+
+Keep the page's claims in step with `README.md`: the promises, the formats, the install notes.
 
 ## Motion and layout
 
@@ -39,6 +55,9 @@ Everything moves with CSS alone: the CSP allows no script.
 - **A sticky header**, translucent with a blur. Its bottom line fades in once the page scrolls (a
   scroll-driven animation; where those aren't supported the line is always there). On phones
   (560 px and narrower) the GitHub link is hidden: the hero and the footer link the repository too.
+- **The hero and the demo share the first screen:** side by side from 1100 px (the wheel is
+  visible without scrolling on a 1440 by 900 screen), stacked below that. On a phone the demo
+  shows the middle of its stage 1.4 times larger, so the wheel isn't a thumbnail.
 - **The hero rises in on load**, line by line, then the demo.
 - **Sections rise in as they scroll into view** (`animation-timeline: view()`): the features (a
   slight stagger across each row), the formats, install, the FAQ and the footer. Where
@@ -59,10 +78,10 @@ Each feature has a small stroked icon (inline SVG, no image request), in the acc
 - **The FAQ is written twice:** once as the visible `<details>` list and once as the `FAQPage`
   JSON-LD in `<head>`. Change both together, word for word; search engines expect them to match.
 - **The `SoftwareApplication` block** states the facts an answer engine looks for: free, MIT, the
-  Windows versions, the download, the repository, the features. It names no version.
+  Windows versions, the download, the repository, the features. Its `softwareVersion` and `downloadUrl` are the page's one version (`tools/site_version.py`).
 - **Not on the page, on purpose:** the winget command (add it to the install section once the
-  package is accepted into winget-pkgs), the plugin API beyond one FAQ answer, build and developer
-  details (the repository has them), and version numbers.
+  package is accepted into winget-pkgs), the plugin API beyond one FAQ answer, and build and
+  developer details (the repository has them).
 - The JSON-LD blocks are data, not scripts: the CSP's `default-src 'none'` doesn't affect them.
 
 ## Previewing it locally
@@ -109,25 +128,19 @@ at Cloudflare.
 
 ## Regenerating the images
 
-The wheel and toast images come from the app's code, so they stay true when the wheel or the toast
-changes. Render with Qt's Windows platform (`QT_QPA_PLATFORM=windows`: the offscreen platform has no
-fonts and draws boxes) at a 2.0 pixel ratio, with `Theme.build(Scheme.LIGHT or DARK,
-accent=QColor("#0078D4"))`:
+The wheel frames and the share image come from the app's code, so they stay true when the wheel
+changes:
 
-- **The wheel:** the test helpers in `tests/unit/builtin_targets.py`,
-  `planned_session(Catalog.of(BUILTINS), ("lake.png",), WheelGeometry.for_size("M"))`; the pointer
-  near the hub with `HubText("lake", "PNG · 1 file")` for the idle frame (the hub's S8 form,
-  RD-50), and over JPG with
-  `HubText("→ JPG", "1 file")` and `Frame(bulge={SlotPos.N: 1.0})` for the hovered one. Paint with
-  `paint_content` alone (no catch floor) into `blank_layer`, uncropped, so the frames stack.
-- **The toast:** `ToastWidget(ToastModel(ToastKind.SUCCESS, "Converted to JPG",
-  "lake.jpg · 2.4 MB → 386 KB", ...), theme, Motion(False))` with the *Show in folder* and *Undo*
-  actions, rendered into a transparent image.
+```powershell
+.venv\Scripts\python.exe tools\make_site_images.py
+```
 
-The share image `og.png` is the dark JPG frame scaled to 720 px on a `#0c0c0d` canvas, with the icon,
-the headline in Segoe UI Bold and two lines in Segoe UI: the icon (40 px) and *Morphwheel* (28 px
-Semibold) at the top left, the three words at 96 px, the two lines at 30 px in `#8A8A8E`, the frame
-centred at (900, 316). Re-rendered with the S8 look and the RD-49 mark (2026-11-29).
+It writes `wheel-idle-*.webp` and `wheel-jpg-*.webp` (size M at a 2.0 pixel ratio, 760 px, light
+and dark, over `lake.png`, with the caption under the wheel) and `og.png` (1200 by 630: the mark,
+the three words and the dark JPG frame). The hover colour in these pictures is the brand's coral;
+on a PC the wheel follows Windows' accent colour. It needs Qt's Windows platform (the offscreen
+platform has no fonts).
 
-Save the frames as WebP. Keep the file name short: at size M the hub elides a long name. The toast
-images are 720 by 224 (`index.html` declares it).
+The same tool writes the toast images (`toast-*.webp`, 720 by 248, which `index.html` declares):
+the app's own `ToastWidget` for a success, rendered into a transparent image, in the S15 look.
+The icon files are copies of `assets/icon/` (`tools/make_icon.py`).

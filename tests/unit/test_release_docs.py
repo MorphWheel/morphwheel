@@ -158,7 +158,7 @@ def test_the_privacy_policy_matches_the_engine_download_and_the_paths(tmp_path: 
     host = urlsplit(engines.HEIC_WHEEL.url).netloc
     assert f"`{host}`" in PRIVACY
     dialogs = (ROOT / "src" / "morphwheel" / "ui" / "dialogs.py").read_text(encoding="utf-8")
-    sentence = "pillow-heif is open source under the GPLv2; Morphwheel itself stays MIT."
+    sentence = "It is separate open-source software under the GPLv2 license."
     assert sentence in dialogs
     assert sentence in PRIVACY
     paths = app_paths(

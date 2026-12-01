@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from morphwheel.core.catalog import MORE_ARC_MAX, MORE_SLOT, Catalog, Reason
+from morphwheel.core.catalog import MORE_ARC_MAX, MORE_SLOT, Catalog, SlotStatus
 from morphwheel.core.formats import FileInfo
 from morphwheel.plugins.discovery import BrokenKind, BrokenPlugin, Discovery
 from morphwheel.plugins.manifest import builtin_manifest, parse_manifest
@@ -56,7 +56,8 @@ def test_nothing_enabled_by_default_and_the_builtin_always_is() -> None:
     assert [(s.plugin_id, s.directory) for s in r.specs] == [("pillow_images", None)]
     assert r.more_overflow == 0
     plan = Catalog.of(r.targets).plan([FileInfo.from_path(Path("x.png"))])
-    assert plan.slots[MORE_SLOT].reason is Reason.NO_PLUGINS
+    more = plan.slots[MORE_SLOT]
+    assert (more.status, more.reason) == (SlotStatus.EMPTY, None)  # a gap (RD-56)
 
 
 def test_enabling_appends_the_targets_in_manifest_order_and_the_specs_carry_the_folder() -> None:

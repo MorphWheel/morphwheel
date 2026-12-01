@@ -111,7 +111,6 @@ class Reason(StrEnum):
     IS_SOURCE = "is_source"
     CONVERT_FIRST = "convert_first"  # Compress on a format it can't re-encode (e.g. HEIC)
     NOT_FOR_THESE_FILES = "not_for_these_files"
-    NO_PLUGINS = "no_plugins"
 
 
 _DRAG_REASON_ORDER = (
@@ -239,7 +238,7 @@ class Catalog:
     def _slot_state(self, pos: SlotPos, files: Sequence[FileInfo]) -> SlotState:
         if pos is MORE_SLOT:
             if not self._arc:
-                return SlotState(SlotStatus.EMPTY, reason=Reason.NO_PLUGINS)
+                return SlotState(SlotStatus.EMPTY)  # nothing to offer: reads as a gap (S9)
             return SlotState(SlotStatus.ENABLED)
         target = self._slotted.get(pos)
         return SlotState(SlotStatus.EMPTY) if target is None else self._state(target, files)

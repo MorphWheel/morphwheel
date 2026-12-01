@@ -10,7 +10,8 @@ Start dragging an image in File Explorer and press **Shift**. A wheel of formats
 cursor. Drop the file on a format, and a new converted file is created next to the original. No app
 window opens; a small toast in the corner shows the result, with *Show in folder* and *Undo*.
 
-Morphwheel is a free, open-source (MIT) image converter for Windows.
+Morphwheel is a free, open-source (MIT) file converter for Windows. Today it converts images;
+document formats (PDF, Word, Excel) are planned.
 
 ## Promises
 
@@ -59,7 +60,8 @@ Inputs: JPG, PNG, WebP, AVIF, BMP, TIFF and static GIF, plus HEIC/HEIF with the 
 *Compress* writes a smaller copy, resized to a 2048 px longest side, and keeps it only if it is
 actually smaller.
 
-The tray icon has *Pause Morphwheel*, *Settings…*, *Open log folder*, *About Morphwheel* and *Quit*.
+The tray menu has *Undo last conversion*, *Show last result*, *Pause Morphwheel*, *Settings…*,
+*How to use*, *About Morphwheel* and *Quit*.
 The trigger key is Shift. Settings cover the wheel size, the quality per format,
 the Compress preset, *Start with Windows* and the plugins. The UI language follows Windows; it can
 be set in `settings.toml` (there is no picker yet).

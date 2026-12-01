@@ -17,7 +17,14 @@ Buttons (the §5 mockups), as ``ToastAction``s the widget turns into buttons:
 
 An action carries data, never a command: *Undo* carries the job id and the app asks the undo
 registry (D5); *Show in folder* carries a path the app created or the user dragged; *Details*
-carries the full text (every failed file, not only the three the body shows).
+carries the full text (every failed file with its whole path and the converter's own message,
+not only the three names the body shows).
+
+*Undo* asks first (RD-60): its action carries a ``ToastConfirm``, the question the toast turns
+into before anything goes to the Recycle Bin. Unanswered for ``CONFIRM_MS``, the result comes
+back and nothing is done.
+
+Every failure says what happened and what to do next (RD-59, RD-60).
 """
 
 from __future__ import annotations
@@ -34,6 +41,7 @@ from morphwheel.i18n import translate
 
 SUCCESS_MS = 6_000
 ERROR_MS = 12_000
+CONFIRM_MS = 10_000  # an unanswered question goes back to the result (RD-60)
 STICKY = 0  # never disappears by itself
 WORKING_DELAY_MS = 1_000  # a single file shows "working" only after about a second (phase-3 §3)
 BODY_LINES = 3  # the body names at most this many files; Details has them all
@@ -59,6 +67,8 @@ class ActionKind(StrEnum):
     UPDATE = "update"  # download, verify, install and restart (RD-43)
     RELEASE_NOTES = "release_notes"  # payload: the release page's URL
     SKIP_VERSION = "skip_version"  # payload: the version never to offer again
+    HELP = "help"  # open the "How to use" window (RD-57)
+    RESUME = "resume"  # end the pause (RD-57): the settings store answers
 
 
 class EngineFailure(StrEnum):
@@ -72,10 +82,21 @@ class EngineFailure(StrEnum):
 
 
 @dataclass(frozen=True)
+class ToastConfirm:
+    """The question an action asks inside its toast before it acts (RD-60)."""
+
+    title: str
+    body: str
+    accept: str  # the button that goes ahead
+    cancel: str  # the button that keeps things as they are
+
+
+@dataclass(frozen=True)
 class ToastAction:
     kind: ActionKind
     label: str
     payload: Path | str = ""  # see ``ActionKind``; DISMISS has none
+    confirm: ToastConfirm | None = None  # asked in the toast first; ``None``: acts at once
 
 
 @dataclass(frozen=True)
@@ -103,12 +124,30 @@ def show_in_folder(path: Path) -> ToastAction:
     return ToastAction(ActionKind.SHOW_IN_FOLDER, translate("Toast", "Show in folder"), path)
 
 
-def undo_action(job_id: str, count: int) -> ToastAction:
-    return ToastAction(
-        ActionKind.UNDO,
-        translate("Toast", "Undo all") if count > 1 else translate("Toast", "Undo"),
-        job_id,
-    )
+def undo_action(job_id: str, count: int, name: str = "") -> ToastAction:
+    """Undo, which asks first (RD-60): ``name`` is the one new file, for the question."""
+    if count > 1:
+        label = translate("Toast", "Undo all")
+        confirm = ToastConfirm(
+            translate("Toast", "Move %n new file(s) to the Recycle Bin?", None, count),
+            translate("Toast", "The originals stay where they are."),
+            translate("Toast", "Move to Recycle Bin"),
+            translate("Toast", "Keep them"),
+        )
+    else:
+        label = translate("Toast", "Undo")
+        title = (
+            translate("Toast", "Move %1 to the Recycle Bin?").replace("%1", name)
+            if name
+            else translate("Toast", "Move the new file to the Recycle Bin?")
+        )
+        confirm = ToastConfirm(
+            title,
+            translate("Toast", "The original stays where it is."),
+            translate("Toast", "Move to Recycle Bin"),
+            translate("Toast", "Keep it"),
+        )
+    return ToastAction(ActionKind.UNDO, label, job_id, confirm)
 
 
 def details_action(text: str) -> ToastAction:
@@ -120,22 +159,38 @@ def _output_actions(result: JobResult) -> tuple[ToastAction, ...]:
     outputs = result.outputs
     if not outputs:
         return ()
-    return (show_in_folder(outputs[0].path), undo_action(result.job_id, len(outputs)))
+    undo = undo_action(result.job_id, len(outputs), outputs[0].path.name)
+    return (show_in_folder(outputs[0].path), undo)
 
 
 def _details_text(result: JobResult) -> str:
-    """Every failed file with its reason, for the Details button (the body shows three). The
-    tray's alert for a critical result takes the same payload from the model."""
-    lines = [f"{r.source} — {reason_text(r.error)}" for r in result.failed]
+    """What the body has no room for (RD-60): every failed file with its whole path, its
+    reason, the error's code and the converter's own message, then what was made anyway and
+    where the log is. The tray's alert for a critical result takes the same payload."""
+    lines = [translate("Toast", "Converting to %1").replace("%1", result.target.label), ""]
+    for r in result.failed:
+        lines.append(f"{r.source} — {reason_text(r.error)}")
+        code = r.error.value if r.error is not None else ""
+        note = " · ".join(part for part in (code, (r.detail or "").strip()) if part)
+        if note:
+            lines.append("    " + translate("Toast", "Technical detail: %1").replace("%1", note))
+    if result.outputs:
+        lines.append("")
+        lines.append(translate("Toast", "%n new file(s) were made:", None, len(result.outputs)))
+        lines.extend(str(o.path) for o in result.outputs)
     changed = [r for r in result.results if not r.source_intact]
     if changed:
         lines.append("")
         lines.append(
             translate(
-                "Toast", "The source file changed while it was being read; nothing was written."
+                "Toast",
+                "These originals changed while they were being read, so nothing was written:",
             )
         )
         lines.extend(str(r.source) for r in changed)
+    lines.append("")
+    lines.append(translate("Toast", "No original was changed."))
+    lines.append(translate("Toast", "The log has more: Settings, About, Logs."))
     return "\n".join(lines)
 
 
@@ -196,7 +251,7 @@ def _success(result: JobResult) -> ToastModel:
             ).replace("%1", result.target.label)
     if any(r.used_fallback for r in result.results):
         folder = next(r.output.path.parent for r in result.results if r.used_fallback and r.output)
-        note = translate("Toast", "Saved to %1 — the source folder is read-only").replace(
+        note = translate("Toast", "Saved to %1: the original's folder is read-only").replace(
             "%1", _short_folder(folder)
         )
         body = f"{body}\n{note}" if body else note
@@ -231,14 +286,16 @@ def _failed(result: JobResult) -> ToastModel:
 def _source_changed(result: JobResult) -> ToastModel:
     changed = [r for r in result.results if not r.source_intact]
     names = ", ".join(r.source.name for r in changed[:BODY_LINES])
-    body = translate("Toast", "%1 — size or date differs.").replace("%1", names)
+    body = translate("Toast", "%1 changed while it was being converted.").replace("%1", names)
     body += "\n" + translate(
-        "Toast", "This should never happen. Please report it. Nothing was written."
+        "Toast",
+        "Nothing was written. A file that is still being saved or synced does this: "
+        "try again in a moment.",
     )
     actions = (details_action(_details_text(result)), show_in_folder(changed[0].source))
     return ToastModel(
         ToastKind.CRITICAL,
-        translate("Toast", "Source file changed during conversion"),
+        translate("Toast", "The original changed during conversion"),
         body,
         STICKY,
         actions,
@@ -254,20 +311,41 @@ def _failure_lines(failed: tuple[TaskResult, ...]) -> str:
 
 def reason_text(code: ErrorCode | None) -> str:
     texts = {
-        ErrorCode.UNREADABLE: translate("Toast", "The file couldn't be read."),
-        ErrorCode.UNSUPPORTED_ANIMATED: translate("Toast", "Animated images aren't supported."),
-        ErrorCode.ENGINE_MISSING: translate("Toast", "HEIC support isn't installed."),
-        ErrorCode.NOT_SMALLER: translate("Toast", "No smaller file was made."),
-        ErrorCode.WRITE_FAILED: translate("Toast", "The file couldn't be written."),
-        ErrorCode.NO_SPACE: translate("Toast", "There isn't enough disk space."),
-        ErrorCode.TIMEOUT: translate("Toast", "The conversion took too long and was stopped."),
-        ErrorCode.WORKER_CRASHED: translate("Toast", "The converter stopped unexpectedly."),
-        ErrorCode.PLUGIN_ERROR: translate("Toast", "The converter reported an error."),
+        ErrorCode.UNREADABLE: translate(
+            "Toast", "The file couldn't be read. It may be damaged: check that it opens."
+        ),
+        ErrorCode.UNSUPPORTED_ANIMATED: translate(
+            "Toast", "Animated images aren't supported. Only still images can be converted."
+        ),
+        ErrorCode.ENGINE_MISSING: translate(
+            "Toast", "HEIC support isn't installed. Install it in Settings, under Conversion."
+        ),
+        ErrorCode.NOT_SMALLER: translate(
+            "Toast", "It's already as small as it gets, so no new file was made."
+        ),
+        ErrorCode.WRITE_FAILED: translate(
+            "Toast",
+            "The new file couldn't be saved. Check that the folder is still there and that "
+            "you can save to it.",
+        ),
+        ErrorCode.NO_SPACE: translate(
+            "Toast", "There isn't enough disk space. Free some, then try again."
+        ),
+        ErrorCode.TIMEOUT: translate(
+            "Toast", "The conversion took too long and was stopped. Try a smaller file."
+        ),
+        ErrorCode.WORKER_CRASHED: translate(
+            "Toast", "The converter stopped unexpectedly. Try again."
+        ),
+        ErrorCode.PLUGIN_ERROR: translate(
+            "Toast", "The converter reported an error. Details has its message."
+        ),
         ErrorCode.SOURCE_CHANGED: translate(
-            "Toast", "The source file changed during the conversion."
+            "Toast",
+            "The original changed during the conversion, so nothing was written. Try again.",
         ),
     }
-    return texts.get(code, translate("Toast", "Unknown error."))  # type: ignore[arg-type]
+    return texts.get(code, translate("Toast", "Something went wrong. Try again."))  # type: ignore[arg-type]
 
 
 # --------------------------------------------------------------------------- working and undo
@@ -296,7 +374,7 @@ def undo_toast(outcome: UndoOutcome) -> ToastModel:
     lines = []
     if changed:
         lines.append(
-            translate("Toast", "%1 changed after conversion.").replace(
+            translate("Toast", "%1 changed after the conversion, so it was kept.").replace(
                 "%1", ", ".join(changed[:BODY_LINES])
             )
         )
@@ -308,7 +386,7 @@ def undo_toast(outcome: UndoOutcome) -> ToastModel:
         )
     if refused:
         lines.append(
-            translate("Toast", "%1 has no Recycle Bin here.").replace(
+            translate("Toast", "%1 is on a drive without a Recycle Bin, so it was kept.").replace(
                 "%1", ", ".join(refused[:BODY_LINES])
             )
         )
@@ -322,15 +400,18 @@ def undo_toast(outcome: UndoOutcome) -> ToastModel:
         if i.status in (UndoStatus.CHANGED, UndoStatus.REFUSED) and i.path.name
     ]
     actions = (show_in_folder(still_there[0]),) if still_there else ()
-    return ToastModel(
-        ToastKind.WARNING, translate("Toast", "Not undone"), "\n".join(lines), ERROR_MS, actions
+    title = (
+        translate("Toast", "Partly undone")
+        if outcome.recycled
+        else translate("Toast", "Not undone")
     )
+    return ToastModel(ToastKind.WARNING, title, "\n".join(lines), ERROR_MS, actions)
 
 
 # --------------------------------------------------------------------------- the HEIC engine (A6)
 def heic_offer_toast(size: int) -> ToastModel:
     body = translate(
-        "Toast", "Install it to convert HEIC photos. The download is %1 from PyPI."
+        "Toast", "Install it to convert iPhone photos (HEIC). The download is %1."
     ).replace("%1", human_size(size))
     action = ToastAction(ActionKind.INSTALL_HEIC, translate("Toast", "Install"))
     return ToastModel(  # an offer, not a result: the hint's ◎, never the success ✓
@@ -339,6 +420,18 @@ def heic_offer_toast(size: int) -> ToastModel:
         body,
         ERROR_MS,
         (action,),
+    )
+
+
+def paused_toast() -> ToastModel:
+    """Said at a start that finds the pause on (RD-57; audit F3): Pause survives a restart, and
+    a wheel that never appears says nothing by itself."""
+    return ToastModel(  # a note from the app, not a result: the mark, never the check (RD-60)
+        ToastKind.HINT,
+        translate("Toast", "Morphwheel is paused"),
+        translate("Toast", "The wheel won't open until you resume it."),
+        ERROR_MS,
+        (ToastAction(ActionKind.RESUME, translate("Toast", "Resume")),),
     )
 
 
@@ -383,11 +476,19 @@ def update_failed_toast(kind: str) -> ToastModel:
         "network": translate(
             "Toast", "Couldn't reach GitHub. Check your connection and try again."
         ),
-        "release": translate("Toast", "The latest release isn't ready to install yet."),
-        "integrity": translate(
-            "Toast", "The download didn't match the signed release, so nothing was installed."
+        "release": translate(
+            "Toast", "The latest release isn't ready to install yet. Try again in an hour."
         ),
-        "write": translate("Toast", "The download couldn't be saved, so nothing was installed."),
+        "integrity": translate(
+            "Toast",
+            "The download didn't match the signed release, so nothing was installed. "
+            "Try again later.",
+        ),
+        "write": translate(
+            "Toast",
+            "The download couldn't be saved, so nothing was installed. Free some disk space, "
+            "then try again.",
+        ),
     }
     return ToastModel(
         ToastKind.ERROR,
@@ -429,12 +530,17 @@ def heic_failed_toast(failure: EngineFailure, details: str) -> ToastModel:
             "Toast", "The download failed. Check the connection and try again."
         ),
         EngineFailure.MISMATCH: translate(
-            "Toast", "The download didn't match the expected file. Nothing was installed."
+            "Toast",
+            "The download didn't match the expected file, so nothing was installed. "
+            "Try again later.",
         ),
         EngineFailure.ARCHIVE: translate(
-            "Toast", "The downloaded file couldn't be unpacked. Nothing was installed."
+            "Toast",
+            "The downloaded file couldn't be unpacked, so nothing was installed. Try again.",
         ),
-        EngineFailure.WRITE: translate("Toast", "The engine folder couldn't be written."),
+        EngineFailure.WRITE: translate(
+            "Toast", "The download couldn't be saved. Free some disk space, then try again."
+        ),
     }
     actions = (details_action(details),)
     return ToastModel(

@@ -7,11 +7,17 @@ import pytest
 from pytestqt.qtbot import QtBot
 
 from morphwheel.settings.model import TRIGGER_KEYS, TriggerKey
-from morphwheel.ui.onboarding import ONBOARDING_KEY, SETTINGS_PAGE, onboarding_toast
-from morphwheel.ui.settings_window import PAGES
+from morphwheel.ui.onboarding import ONBOARDING_KEY, onboarding_toast
 from morphwheel.ui.theme import Motion, Scheme, Theme
 from morphwheel.ui.toasts.manager import ToastManager
-from morphwheel.ui.toasts.model import STICKY, ActionKind, ToastKind, ToastModel
+from morphwheel.ui.toasts.model import (
+    ERROR_MS,
+    STICKY,
+    ActionKind,
+    ToastKind,
+    ToastModel,
+    paused_toast,
+)
 from morphwheel.ui.toasts.widget import ToastWidget, kind_color
 
 pytestmark = pytest.mark.usefixtures("qapp")
@@ -26,9 +32,14 @@ KEY_NAMES = {"shift": "Shift"}
 @pytest.mark.parametrize("key", TRIGGER_KEYS)  # a new key without a name fails here
 def test_the_bubble_names_the_key_from_the_settings(key: TriggerKey) -> None:
     model = onboarding_toast(key)
-    first, second = model.body.split("\n")
-    assert first == f"Drag an image in File Explorer, then press {KEY_NAMES[key]}."
-    assert "updates once a day" in second  # RD-43: the check is said on the first run
+    gesture, where, updates = model.body.split("\n")
+    # RD-57 (audit F1): the whole gesture, the drop on a format included.
+    assert gesture == (
+        f"Start dragging an image in File Explorer, press {KEY_NAMES[key]}, "
+        "and drop it on a format."
+    )
+    assert where == "Its icon is next to the clock, maybe under the ^ arrow."  # F4
+    assert "updates once a day" in updates  # RD-43: the check is said on the first run
 
 
 def test_the_bubble_is_a_sticky_hint_with_two_buttons() -> None:
@@ -37,19 +48,17 @@ def test_the_bubble_is_a_sticky_hint_with_two_buttons() -> None:
     assert BUBBLE.duration_ms == STICKY  # it waits for the user
     assert [(a.kind, a.label) for a in BUBBLE.actions] == [
         (ActionKind.DISMISS, "Got it"),
-        (ActionKind.SETTINGS, "Settings"),
+        (ActionKind.HELP, "How to use"),
     ]
-    assert BUBBLE.actions[1].payload == SETTINGS_PAGE
-    assert SETTINGS_PAGE in PAGES  # a page the settings window really has
 
 
 def test_the_hint_looks_like_the_app_speaking(qtbot: QtBot) -> None:
     theme = Theme.build(Scheme.DARK)
     toast = ToastWidget(BUBBLE, theme, Motion(False))
     qtbot.addWidget(toast)
-    assert kind_color(ToastKind.HINT, theme.palette) == theme.palette.accent
-    assert toast.badge.glyph == "◎"
-    assert [b.text() for b in toast.buttons] == ["Got it", "Settings"]
+    assert kind_color(ToastKind.HINT, theme).name() == "#ff5533"  # the mark's coral (RD-60)
+    assert toast.badge.glyph == "i"
+    assert [b.text() for b in toast.buttons] == ["Got it", "How to use"]
     assert toast.model.sticky
 
 
@@ -62,12 +71,12 @@ def test_closed_means_the_user_closed_it(qtbot: QtBot) -> None:
     closed: list[str] = []
     pages: list[str] = []
     manager.closed.connect(closed.append)
-    manager.settings_clicked.connect(pages.append)
+    manager.help_clicked.connect(lambda: pages.append("help"))
 
     toast = manager.show(BUBBLE, key=ONBOARDING_KEY)
     assert toast is not None
-    toast.buttons[1].click()  # Settings: the page, then the close
-    assert pages == [SETTINGS_PAGE]
+    toast.buttons[1].click()  # How to use: the window, then the close
+    assert pages == ["help"]
     assert closed == [ONBOARDING_KEY]
     assert manager.visible == ()
 
@@ -80,7 +89,7 @@ def test_closed_means_the_user_closed_it(qtbot: QtBot) -> None:
     manager.show(BUBBLE, key=ONBOARDING_KEY)
     manager.dismiss(ONBOARDING_KEY)  # the app, on the first drop
     assert closed == [ONBOARDING_KEY] * 4
-    assert pages == [SETTINGS_PAGE]
+    assert pages == ["help"]
 
     manager.show(BUBBLE, key=ONBOARDING_KEY)
     manager.show(OTHER, key=ONBOARDING_KEY)  # a replacement by key is nobody closing anything
@@ -154,4 +163,21 @@ def test_dismiss_fades_then_closes_once_with_motion(qtbot: QtBot) -> None:
     assert toast.dismissing
     toast.settle()
     assert closed == [ONBOARDING_KEY]
+    assert manager.visible == ()
+
+
+def test_the_paused_note_offers_to_resume(qtbot: QtBot) -> None:
+    """RD-57 (audit F3): a pause that outlived a restart is said, with the way out."""
+    model = paused_toast()
+    assert model.kind is ToastKind.HINT  # a note from the app wears its mark (RD-60)
+    assert model.title == "Morphwheel is paused"
+    assert model.duration_ms == ERROR_MS  # a note, not a sticky alert
+    assert [(a.kind, a.label) for a in model.actions] == [(ActionKind.RESUME, "Resume")]
+    manager = still()
+    asked: list[str] = []
+    manager.resume_clicked.connect(lambda: asked.append("resume"))
+    toast = manager.show(model, key="paused")
+    assert toast is not None
+    toast.buttons[0].click()
+    assert asked == ["resume"]
     assert manager.visible == ()

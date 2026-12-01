@@ -32,8 +32,12 @@
 ;   left behind would be loaded (the S0 trim and the spec's keep-list must survive an upgrade).
 ; - The version comes from the built exe's resource, so it never drifts from __version__.
 ; - A6: pillow-heif is never bundled. The compile fails if the dist carries it.
-; - Translatable: every string of ours is a [CustomMessages] entry per language (D3a). The checkbox
-;   and "Launch" texts are Inno's own, translated in every .isl.
+; - Translatable: every string of ours is a [CustomMessages] or [Messages] entry per language
+;   (D3a). The checkbox and "Launch" texts are Inno's own, translated in every .isl.
+; - Three pages, not five (RD-59): one question (start with Windows), the progress, the finish.
+;   No licence page (the MIT text asks for no agreement; it ships in the app's folder and on the
+;   project page), no folder page (a per-user app in its standard place; /DIR= still works), no
+;   "ready" page. The pictures are the app's mark, rendered by tools/make_icon.py.
 ;
 ; Compile (after the PyInstaller build):  ISCC.exe packaging\inno\morphwheel.iss
 ; Override the dist folder:               ISCC.exe /DDistDir=<folder> packaging\inno\morphwheel.iss
@@ -98,8 +102,12 @@ CloseApplications=yes
 RestartApplications=no
 UsePreviousTasks=no
 
-LicenseFile={#RepoRoot}\LICENSE
+DisableWelcomePage=yes
+DisableDirPage=yes
+DisableReadyPage=yes
 SetupIconFile={#RepoRoot}\assets\icon\morphwheel.ico
+WizardImageFile={#RepoRoot}\assets\installer\wizard-164.bmp,{#RepoRoot}\assets\installer\wizard-246.bmp,{#RepoRoot}\assets\installer\wizard-328.bmp
+WizardSmallImageFile={#RepoRoot}\assets\installer\wizard-small-58.bmp,{#RepoRoot}\assets\installer\wizard-small-87.bmp,{#RepoRoot}\assets\installer\wizard-small-116.bmp
 UninstallDisplayIcon={app}\morphwheel.exe
 UninstallDisplayName={#AppName}
 WizardStyle=modern
@@ -113,6 +121,14 @@ OutputBaseFilename=morphwheel-{#AppVersion}-setup
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Messages]
+english.WizardSelectTasks=Install {#AppName}
+english.SelectTasksDesc={#AppName} installs for you only. No administrator rights are needed.
+english.SelectTasksLabel2=Choose whether {#AppName} starts with Windows, then click Install.
+english.FinishedHeadingLabel={#AppName} is installed
+english.FinishedLabelNoIcons=Start dragging a file in File Explorer, press Shift, and drop it on a format. {#AppName} waits in the tray, next to the clock.
+english.FinishedLabel=Start dragging a file in File Explorer, press Shift, and drop it on a format. {#AppName} waits in the tray, next to the clock.
 
 [CustomMessages]
 english.ElevatedRefused={#AppName} installs for your user account only and must not run as administrator.%nStart it again without "Run as administrator".

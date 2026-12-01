@@ -130,8 +130,19 @@ def test_upgrades_clean_the_frozen_folder_and_never_relaunch(iss: str) -> None:
 def test_the_referenced_files_exist(iss: str) -> None:
     assert (ROOT / "LICENSE").is_file()
     assert (ROOT / "assets" / "icon" / "morphwheel.ico").is_file()
-    assert _directive(iss, "LicenseFile") == "{#RepoRoot}\\LICENSE"
     assert _directive(iss, "SetupIconFile") == "{#RepoRoot}\\assets\\icon\\morphwheel.ico"
+    for key in ("WizardImageFile", "WizardSmallImageFile"):  # the mark, from tools/make_icon.py
+        for entry in _directive(iss, key).split(","):
+            assert (ROOT / entry.replace("{#RepoRoot}\\", "")).is_file(), entry
+
+
+def test_three_pages_and_no_agreement(iss: str) -> None:
+    """RD-59 (audit T8): a per-user tray app asks one question, then installs."""
+    assert "LicenseFile" not in iss.split("[Setup]")[1].split("[Languages]")[0]
+    for key in ("DisableWelcomePage", "DisableDirPage", "DisableReadyPage"):
+        assert _directive(iss, key) == "yes"
+    assert _directive(iss, "DisableProgramGroupPage") == "yes"
+    assert "english.FinishedHeadingLabel=" in iss  # ours, per language (D3a)
 
 
 def test_the_version_comes_from_the_exe(iss: str) -> None:

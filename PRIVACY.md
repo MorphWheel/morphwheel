@@ -13,7 +13,7 @@ third-party analytics or crash reporters.
 
 Once a day, starting a couple of minutes after Morphwheel starts, it asks GitHub whether a newer
 version is out: one HTTPS request to `api.github.com` for the project's latest release. The request
-carries the app's version in the `User-Agent` header (`Morphwheel/0.2.0`, as GitHub requires a
+carries the app's version in the `User-Agent` header (`Morphwheel/0.3.0`, as GitHub requires a
 name) and, like any request, your IP address; nothing about you, your PC or your files. There is no
 account, no identifier and no cookie. The first-run note says so, and **Settings → General →
 Updates** turns it off; *Check for updates* on the About page checks once when you click it.
@@ -31,7 +31,7 @@ Morphwheel downloads the HEIC engine only when you ask. When you choose
 command-line switch `morphwheel --install-heic` is itself the request and downloads at once):
 
 > Morphwheel downloads pillow_heif-… (… MB) from PyPI and keeps it in your profile, for you only.
-> pillow-heif is open source under the GPLv2; Morphwheel itself stays MIT.
+> It is separate open-source software under the GPLv2 license.
 
 If you accept, it downloads one file, the pinned `pillow-heif` wheel, from PyPI's file host
 (`files.pythonhosted.org`) over HTTPS, verifies its SHA-256 against the value built into the app, and

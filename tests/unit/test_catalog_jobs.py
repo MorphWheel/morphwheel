@@ -60,7 +60,7 @@ def catalog() -> Catalog:
         (["a.png", "b.jpg"], SlotPos.NE, SlotStatus.ENABLED, 1, None),
         (["a.jpg", "b.jpeg"], SlotPos.N, SlotStatus.SOURCE, 2, Reason.IS_SOURCE),
         (["a.png", "b.heic"], SlotPos.S, SlotStatus.INCOMPATIBLE, 0, Reason.CONVERT_FIRST),
-        (["a.png"], SlotPos.NW, SlotStatus.EMPTY, 0, Reason.NO_PLUGINS),
+        (["a.png"], SlotPos.NW, SlotStatus.EMPTY, 0, None),  # More without plugins: a gap (RD-56)
     ],
 )
 def test_slot_states(

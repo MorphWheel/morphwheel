@@ -9,7 +9,16 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QSystemTrayIcon
 from pytestqt.qtbot import QtBot
 
-from morphwheel.ui.tray import ALERT_COLOR, FRAMES, TrayIcon, TrayState, tray_icon
+from morphwheel.ui.icon import CUT_DEG, half_centre, split_disc
+from morphwheel.ui.tray import (
+    ALERT_COLOR,
+    DISC_R,
+    FRAMES,
+    SLIDE,
+    TrayIcon,
+    TrayState,
+    tray_icon,
+)
 
 pytestmark = pytest.mark.usefixtures("qapp")
 
@@ -23,17 +32,12 @@ def image(
     return icon.pixmap(QSize(size, size)).toImage()
 
 
-def diagonal(img: QImage, dx: int) -> list[tuple[int, int]]:
-    """The pixels from the hub's edge to the top corner on ``dx``'s side (-1 north-west, 1
-    north-east): past the centre's marks (‖, the dot), where the slots are."""
-    c = img.width() // 2
-    return [(c + dx * t, c - t) for t in range(c // 3, c)]
-
-
-def ring_alpha(img: QImage) -> int:
-    """The slots' strength: the most opaque pixel towards the north-west, a slot that is never the
-    lifted one (RD-49)."""
-    return max(img.pixelColor(x, y).alpha() for x, y in diagonal(img, -1))
+def halves(size: int) -> tuple[tuple[int, int], tuple[int, int]]:
+    """A pixel well inside the upper half and one well inside the lower (RD-58: the split disc,
+    cut on the north-east diagonal)."""
+    upper, lower = split_disc(size / 2, size / 2, size * DISC_R, size * SLIDE, CUT_DEG)
+    a, b = half_centre(upper), half_centre(lower)
+    return (int(a.x()), int(a.y())), (int(b.x()), int(b.y()))
 
 
 @pytest.mark.parametrize("size", [16, 20, 24, 25, 32, 40, 48])
@@ -41,68 +45,59 @@ def test_the_icon_paints_at_any_requested_size(size: int) -> None:
     img = image(TrayState.NORMAL, size)
     assert img.width() == size
     assert img.height() == size
-    assert ring_alpha(img) == 255  # the ring is drawn
-    assert img.pixelColor(size // 2, size // 2).alpha() == 0  # the hub is empty
-
-
-@pytest.mark.parametrize("size", [16, 24, 32])
-def test_the_north_east_slot_stands_out(size: int) -> None:
-    """RD-49: the app's mark in one ink: the lifted slot reaches further than the others."""
-    img = image(TrayState.NORMAL, size)
-
-    def reach(dx: int) -> int:
-        return max(
-            t for t, (x, y) in enumerate(diagonal(img, dx)) if img.pixelColor(x, y).alpha() > 128
-        )
-
-    assert reach(1) > reach(-1)
+    up, low = halves(size)
+    assert img.pixelColor(*up).alpha() == 255  # the upper half, solid
+    assert 100 < img.pixelColor(*low).alpha() < 200  # the lower one lighter: two halves, one ink
+    assert img.pixelColor(0, 0).alpha() == 0  # no plate in the tray
 
 
 def test_the_ink_follows_the_taskbar() -> None:
-    dark = image(TrayState.NORMAL, light=False)
-    light = image(TrayState.NORMAL, light=True)
-    x, y = next((x, y) for x, y in diagonal(dark, -1) if dark.pixelColor(x, y).alpha() == 255)
-    assert dark.pixelColor(x, y).lightness() > 200  # white on a dark taskbar
-    assert light.pixelColor(x, y).lightness() < 60  # near-black on a light one
+    up, _ = halves(32)
+    assert image(TrayState.NORMAL, light=False).pixelColor(*up).lightness() > 200  # on dark
+    assert image(TrayState.NORMAL, light=True).pixelColor(*up).lightness() < 60  # on light
 
 
-def test_paused_dims_the_ring_and_marks_the_centre() -> None:
+def test_paused_dims_the_disc_and_marks_the_centre() -> None:
     normal = image(TrayState.NORMAL)
     paused = image(TrayState.PAUSED)
-    assert 0 < ring_alpha(paused) < ring_alpha(normal)
+    up, low = halves(32)
+    assert 0 < paused.pixelColor(*up).alpha() < normal.pixelColor(*up).alpha()
+    assert 0 < paused.pixelColor(*low).alpha() < normal.pixelColor(*low).alpha()
     c = paused.width() // 2
-    assert paused.pixelColor(c - 3, c).alpha() == 255  # the ‖ bars
-    assert normal.pixelColor(c - 3, c).alpha() == 0
+    assert paused.pixelColor(c - 3, c).alpha() == 255  # the ‖ bars, at full strength
+    assert paused.pixelColor(c + 2, c).alpha() == 255
 
 
 def test_alert_adds_a_red_badge() -> None:
     img = image(TrayState.ALERT)
     s = img.width()
-    probe = int(s * 0.9)  # inside the badge, outside the ring
+    probe = int(s * 0.9)  # inside the badge, outside the disc
     badge = img.pixelColor(probe, probe)
     assert badge.alpha() == 255
     assert badge.name() == ALERT_COLOR.name()
     assert image(TrayState.NORMAL).pixelColor(probe, probe).alpha() == 0
 
 
-def test_working_walks_an_arc_with_motion_and_shows_a_dot_without() -> None:
+def test_working_turns_the_cut_with_motion_and_shows_a_dot_without() -> None:
     frames = [image(TrayState.WORKING, frame=i, motion=True) for i in range(FRAMES)]
     assert len({f.constBits().tobytes() for f in frames}) == FRAMES  # eight different frames
+    assert frames[0].constBits().tobytes() == image(TrayState.NORMAL).constBits().tobytes()
     still = [image(TrayState.WORKING, frame=i, motion=False) for i in range(FRAMES)]
     assert len({f.constBits().tobytes() for f in still}) == 1  # nothing moves (C7)
+    up, _ = halves(32)
     c = still[0].width() // 2
     assert still[0].pixelColor(c, c).alpha() == 255  # the fixed dot
-    assert frames[0].pixelColor(c, c).alpha() == 0
+    assert still[0].pixelColor(*up).alpha() < 255  # over a dimmed disc
 
 
 # ----------------------------------------------------------------------------- the tray object
 def test_tooltips_and_precedence(qtbot: QtBot) -> None:
     tray = TrayIcon(motion_enabled=lambda: False)
     assert tray.state is TrayState.NORMAL
-    assert tray.tooltip == "Morphwheel — Shift-drag to convert"
+    assert tray.tooltip == "Morphwheel: drag a file, then press Shift"
     tray.set_paused(True)
     assert tray.state is TrayState.PAUSED
-    assert tray.tooltip == "Morphwheel — paused"
+    assert tray.tooltip == "Morphwheel is paused"
     tray.set_working(5, 12)
     assert tray.state is TrayState.WORKING  # a paused app can still finish a job
     assert tray.tooltip == "Converting 5 / 12…"
@@ -119,33 +114,47 @@ def test_tooltips_and_precedence(qtbot: QtBot) -> None:
 
 def test_the_menu_asks_and_pause_does_not_loop(qtbot: QtBot) -> None:
     tray = TrayIcon(motion_enabled=lambda: False)
-    pause, settings, log_folder, about, quit_ = tray.actions
+    pause, settings, about, quit_ = tray.actions
     assert [a.text() for a in tray.actions] == [
         "Pause Morphwheel",
         "Settings…",
-        "Open log folder",
         "About Morphwheel",
         "Quit",
     ]
+    assert not pause.isCheckable()  # RD-59: a command that names what a click does, no tick
     assert tray.menu.actions()[0] is tray.update_item  # first, hidden until an update waits
     assert not tray.update_item.isVisible()
-    assert tray.menu.actions()[4].isSeparator()
+    # RD-57: the last conversion first, then the app's own items, with How to use among them.
+    assert [a.text() for a in tray.menu.actions() if not a.isSeparator()][1:] == [
+        "Undo last conversion",
+        "Show last result",
+        "Pause Morphwheel",
+        "Settings…",
+        "How to use",
+        "About Morphwheel",
+        "Quit",
+    ]  # RD-59: no log folder here; it is on Settings' About page
+    assert [i for i, a in enumerate(tray.menu.actions()) if a.isSeparator()] == [3, 7]
     asked: list[object] = []
     tray.pause_toggled.connect(lambda v: asked.append(("pause", v)))
     tray.settings_requested.connect(lambda: asked.append("settings"))
-    tray.log_folder_requested.connect(lambda: asked.append("log"))
     tray.about_requested.connect(lambda: asked.append("about"))
     tray.quit_requested.connect(lambda: asked.append("quit"))
     pause.trigger()  # a user click
     assert asked == [("pause", True)]
-    assert tray.paused  # checked by the click itself; the store confirms with set_paused
+    assert not tray.paused  # nothing changes here: the store answers with set_paused
     tray.set_paused(True)  # the store's answer: no second ask
+    assert tray.paused
+    assert pause.text() == "Resume Morphwheel"  # what a click does now
+    pause.trigger()
+    assert asked == [("pause", True), ("pause", False)]
     tray.set_paused(False)
-    assert asked == [("pause", True)]
+    assert pause.text() == "Pause Morphwheel"
     assert not tray.paused
-    for action in (settings, log_folder, about, quit_):
+    asked.clear()
+    for action in (settings, about, quit_):
         action.trigger()
-    assert asked == [("pause", True), "settings", "log", "about", "quit"]
+    assert asked == ["settings", "about", "quit"]
 
 
 def test_a_click_shows_the_alerts_or_asks_for_the_settings(qtbot: QtBot) -> None:
@@ -238,3 +247,22 @@ def test_a_taskbar_mode_switch_repaints_the_icon(qtbot: QtBot) -> None:
     QCoreApplication.processEvents()
     assert len(reads) == before + 1  # three events, one refresh
     assert tray._light is True
+
+
+def test_the_last_conversion_is_reachable_from_the_menu(qtbot: QtBot) -> None:
+    """RD-57 (audit F5): Undo and Show without the toast; off until there is something."""
+    tray = TrayIcon(motion_enabled=lambda: False)
+    assert not tray.undo_item.isEnabled()
+    assert not tray.show_item.isEnabled()
+    asked: list[str] = []
+    tray.undo_last_requested.connect(lambda: asked.append("undo"))
+    tray.show_last_requested.connect(lambda: asked.append("show"))
+    tray.help_requested.connect(lambda: asked.append("help"))
+    tray.set_last_result(undo=True, show=True)
+    tray.undo_item.trigger()
+    tray.show_item.trigger()
+    tray.help_item.trigger()
+    assert asked == ["undo", "show", "help"]
+    tray.set_last_result(undo=False, show=True)  # undone in part: what is left can be shown
+    assert not tray.undo_item.isEnabled()
+    assert tray.show_item.isEnabled()

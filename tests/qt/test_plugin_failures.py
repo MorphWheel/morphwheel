@@ -107,7 +107,7 @@ def test_a_crashing_plugin_fails_its_file_and_the_app_goes_on(
     assert result.outcome is JobOutcome.FAILED
     assert result.failed[0].error is ErrorCode.WORKER_CRASHED
     assert "exit code 3" in (result.failed[0].detail or "")  # the fixture's own exit
-    assert failure_toast(app, "photo.jpg") == "The converter stopped unexpectedly."
+    assert failure_toast(app, "photo.jpg") == "The converter stopped unexpectedly. Try again."
     assert app.tray.state is TrayState.NORMAL  # a failure is not an alert (RD-18)
     assert sorted(p.name for p in src.parent.iterdir()) == ["photo.jpg"]  # no temp, no partial
     the_app_still_converts(app, qtbot, src, replaced=True)
@@ -121,7 +121,10 @@ def test_a_hanging_plugin_is_stopped_at_the_timeout_and_the_app_goes_on(
     result = drop(app, qtbot, src, "test.sleep:copy")
     assert result.outcome is JobOutcome.FAILED
     assert result.failed[0].error is ErrorCode.TIMEOUT
-    assert failure_toast(app, "photo.jpg") == "The conversion took too long and was stopped."
+    assert (
+        failure_toast(app, "photo.jpg")
+        == "The conversion took too long and was stopped. Try a smaller file."
+    )
     assert sorted(p.name for p in src.parent.iterdir()) == ["photo.jpg"]
     the_app_still_converts(app, qtbot, src, replaced=True)
 
@@ -134,7 +137,10 @@ def test_a_plugin_broken_at_import_is_a_plugin_error_not_a_crash(
     assert result.outcome is JobOutcome.FAILED
     assert result.failed[0].error is ErrorCode.PLUGIN_ERROR
     assert "can't import 'broken_plugin'" in (result.failed[0].detail or "")  # the log's line
-    assert failure_toast(app, "photo.jpg") == "The converter reported an error."
+    assert (
+        failure_toast(app, "photo.jpg")
+        == "The converter reported an error. Details has its message."
+    )
     assert sorted(p.name for p in src.parent.iterdir()) == ["photo.jpg"]
     the_app_still_converts(app, qtbot, src, replaced=False)  # a plugin error, not a crash
 
@@ -150,8 +156,8 @@ def test_a_tampering_plugin_is_caught_and_raises_the_alert(
     assert result.failed[0].error is ErrorCode.SOURCE_CHANGED
     assert not result.failed[0].source_intact
     (toast,) = [t for t in app.toasts.visible if t.model.kind is ToastKind.CRITICAL]
-    assert toast.model.title == "Source file changed during conversion"
-    assert toast.model.body.startswith("photo.jpg — size or date differs.")
+    assert toast.model.title == "The original changed during conversion"
+    assert toast.model.body.startswith("photo.jpg changed while it was being converted.")
     assert app.tray.state is TrayState.ALERT
     assert src.read_bytes() != before  # the fixture did change it; that is what was caught
     assert sorted(p.name for p in src.parent.iterdir()) == ["photo.jpg"]  # its output: discarded

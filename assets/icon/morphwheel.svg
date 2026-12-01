@@ -1,28 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <radialGradient id="shadow" gradientUnits="userSpaceOnUse" cx="128.000" cy="133.632" r="121.600">
-      <stop offset="0.8872" stop-color="#000000" stop-opacity="0.3529"/>
-      <stop offset="1" stop-color="#000000" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="disc" gradientUnits="userSpaceOnUse" x1="0" y1="17.920" x2="0" y2="238.080">
-      <stop offset="0" stop-color="#30323B"/>
-      <stop offset="1" stop-color="#15161A"/>
-    </linearGradient>
-    <linearGradient id="accent" gradientUnits="userSpaceOnUse" x1="117.595" y1="149.057" x2="245.411" y2="10.589">
-      <stop offset="0" stop-color="#4CC2FF"/>
-      <stop offset="1" stop-color="#7A5CFF"/>
-    </linearGradient>
-  </defs>
-  <circle cx="128.000" cy="133.632" r="121.600" fill="url(#shadow)"/>
-  <circle cx="128.0" cy="128.0" r="110.080" fill="url(#disc)"/>
-  <circle cx="128.0" cy="128.0" r="109.312" fill="none" stroke="#FFFFFF" stroke-opacity="0.1098" stroke-width="1.536"/>
-  <path d="M 150.123 45.116 A 85.786 85.786 0 0 0 105.877 45.116 L 117.477 88.574 A 40.806 40.806 0 0 1 138.523 88.574 Z" fill="#ECEEF5" stroke="#ECEEF5" stroke-width="8.960" stroke-linejoin="round"/>
-  <path d="M 210.884 150.123 A 85.786 85.786 0 0 0 210.884 105.877 L 167.426 117.477 A 40.806 40.806 0 0 1 167.426 138.523 Z" fill="#ECEEF5" stroke="#ECEEF5" stroke-width="8.960" stroke-linejoin="round"/>
-  <path d="M 170.965 202.251 A 85.786 85.786 0 0 0 202.251 170.965 L 163.320 148.437 A 40.806 40.806 0 0 1 148.437 163.320 Z" fill="#ECEEF5" stroke="#ECEEF5" stroke-width="8.960" stroke-linejoin="round"/>
-  <path d="M 105.877 210.884 A 85.786 85.786 0 0 0 150.123 210.884 L 138.523 167.426 A 40.806 40.806 0 0 1 117.477 167.426 Z" fill="#ECEEF5" stroke="#ECEEF5" stroke-width="8.960" stroke-linejoin="round"/>
-  <path d="M 53.749 170.965 A 85.786 85.786 0 0 0 85.035 202.251 L 107.563 163.320 A 40.806 40.806 0 0 1 92.680 148.437 Z" fill="#ECEEF5" stroke="#ECEEF5" stroke-width="8.960" stroke-linejoin="round"/>
-  <path d="M 45.116 105.877 A 85.786 85.786 0 0 0 45.116 150.123 L 88.574 138.523 A 40.806 40.806 0 0 1 88.574 117.477 Z" fill="#ECEEF5" stroke="#ECEEF5" stroke-width="8.960" stroke-linejoin="round"/>
-  <path d="M 85.035 53.749 A 85.786 85.786 0 0 0 53.749 85.035 L 92.680 107.563 A 40.806 40.806 0 0 1 107.563 92.680 Z" fill="#ECEEF5" stroke="#ECEEF5" stroke-width="8.960" stroke-linejoin="round"/>
-  <path d="M 227.620 66.713 A 102.033 102.033 0 0 0 189.287 28.380 L 159.050 81.620 A 40.806 40.806 0 0 1 174.380 96.950 Z" fill="url(#accent)" stroke="url(#accent)" stroke-width="8.960" stroke-linejoin="round"/>
-  <circle cx="128.0" cy="128.0" r="16.512" fill="#FFFFFF"/>
+  <rect x="7.680" y="7.680" width="240.640" height="240.640" rx="56.320" fill="#FF5533"/>
+  <path d="M 195.882 60.118 A 76.800 76.800 0 0 0 87.271 168.729 Z" fill="#FFFFFF"/>
+  <path d="M 60.118 195.882 A 76.800 76.800 0 0 0 168.729 87.271 Z" fill="#3A120A"/>
 </svg>

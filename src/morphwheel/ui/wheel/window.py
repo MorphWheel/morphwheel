@@ -61,7 +61,14 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
-from morphwheel.core.catalog import MORE_ARC_MAX, Catalog, Reason, SlotPos, WheelPlan
+from morphwheel.core.catalog import (
+    MORE_ARC_MAX,
+    Catalog,
+    Reason,
+    SlotPos,
+    TargetKind,
+    WheelPlan,
+)
 from morphwheel.core.formats import FileInfo
 from morphwheel.core.geometry import SIZE_SCALES, Point, Rect, RegionKind, WheelGeometry
 from morphwheel.core.gesture import HideReason
@@ -208,6 +215,7 @@ class WheelWindow(QWidget):
             item_labels(plan),
             slot_glyphs(plan),
             item_glyphs(plan),
+            self._caption_text(view.hub) if view is not None else "",
         )
 
     def drop_files(self) -> tuple[FileInfo, ...]:
@@ -481,38 +489,49 @@ class WheelWindow(QWidget):
         if kind is HubKind.SPINNER:
             return HubText("…")
         if kind is HubKind.GAVE_UP:
-            return HubText(self.tr("Can't read this drag"))
-        if kind is HubKind.FILES:
-            if hub.file_count == 1 and self._files:
-                # The name on top without its extension, which moves to the second line: the hub
-                # is narrow, and "holi….png" spends it on the part nobody needs (RD-48).
-                # Only a known image extension is split off: "Dr. Smith report" or
-                # "Meeting 2026.11.29" keep their dots (review, 2026-11-29).
-                info = self._files[0]
-                path = info.path
-                fmt = path.suffix.lstrip(".").upper()
-                if info.format is None or info.is_dir or not path.stem or not fmt:
-                    return HubText(path.name, self._files_text(1))
-                template = self.tr("%1 · %2")  # %2 first: a %1 in the format can't be replaced
-                line = template.replace("%2", self._files_text(1)).replace("%1", fmt)
-                return HubText(path.stem, line)
-            return HubText(self._files_text(hub.file_count))
-        if kind is HubKind.TARGET and hub.target is not None:
-            bottom = self._files_text(hub.file_count)
-            if hub.skip_count:
-                bottom += ", " + self._skipped_text(hub.skip_count)
-            return HubText("→ " + hub.target.label, bottom)
-        if kind is HubKind.DISABLED:
-            if hub.reason is Reason.IS_SOURCE and hub.target is not None:
-                return HubText(self.tr("%1 is the source").replace("%1", hub.target.label))
-            return HubText(self._reason_text(hub.reason))
-        if kind is HubKind.MORE:
-            return HubText(self.tr("More"))
+            return HubText("?")
         if kind is HubKind.CANCEL:
             return HubText(self.tr("Cancel"), glyph=Glyph.CANCEL)
         if kind is HubKind.NOT_SUPPORTED:
-            return HubText(self.tr("⊘ Not supported"), self._reason_text(hub.reason))
-        return HubText()
+            return HubText("⊘")
+        if kind is HubKind.TARGET and hub.target is not None:
+            # The label alone: "→ Compress" doesn't fit 60 px, and the caption says "to".
+            return HubText(hub.target.label, self._files_text(hub.file_count))
+        # FILES, and a hover that can't be used (DISABLED, MORE): what is being dragged. The hub
+        # is 60 px wide, so it holds two short words; the sentence is the caption's (RD-56).
+        if hub.file_count == 1 and self._files:
+            info = self._files[0]
+            fmt = info.path.suffix.lstrip(".").upper()
+            if info.format is not None and not info.is_dir and fmt:
+                return HubText(fmt, self._files_text(1))
+        return HubText(self._files_text(hub.file_count))
+
+    def _caption_text(self, hub: HubInfo) -> str:
+        """The line under the wheel: the file, what a drop here does, or why it can't (RD-56)."""
+        kind = hub.kind
+        if kind is HubKind.GAVE_UP:
+            return self.tr("Can't read this drag")
+        if kind is HubKind.FILES:
+            return self._files[0].path.name if hub.file_count == 1 and self._files else ""
+        if kind is HubKind.TARGET and hub.target is not None:
+            if hub.target.kind is TargetKind.COMPRESS:
+                text = hub.target.label
+            else:
+                text = self.tr("Convert to %1").replace("%1", hub.target.label)
+            if hub.skip_count:
+                text += " · " + self._skipped_text(hub.skip_count)
+            return text
+        if kind is HubKind.DISABLED:
+            if hub.reason is Reason.IS_SOURCE and hub.target is not None:
+                return self.tr("Already %1").replace("%1", hub.target.label)
+            return self._reason_text(hub.reason)
+        if kind is HubKind.MORE:
+            return self.tr("More formats")
+        if kind is HubKind.CANCEL:
+            return self.tr("Drop here to cancel")
+        if kind is HubKind.NOT_SUPPORTED:
+            return self._reason_text(hub.reason)
+        return ""
 
     def _files_text(self, count: int) -> str:
         """Correct English without a translator; ``%n`` keeps the plural forms for translations."""
@@ -526,7 +545,7 @@ class WheelWindow(QWidget):
             Reason.NO_FILES: self.tr("Nothing to convert"),
             Reason.FOLDER: self.tr("Folders aren't supported"),
             Reason.NOT_LOCAL: self.tr("Only local files"),
-            Reason.ENGINE_MISSING: self.tr("Needs the HEIC engine"),
+            Reason.ENGINE_MISSING: self.tr("Needs HEIC support"),
             Reason.ANIMATED: self.tr("Animated images aren't supported"),
             Reason.UNKNOWN_FORMAT: self.tr("Unknown format"),
             Reason.UNSUPPORTED_FORMAT: self.tr("Not a supported format"),
@@ -534,6 +553,5 @@ class WheelWindow(QWidget):
             Reason.IS_SOURCE: self.tr("Already this format"),
             Reason.CONVERT_FIRST: self.tr("Convert first"),
             Reason.NOT_FOR_THESE_FILES: self.tr("Not for these files"),
-            Reason.NO_PLUGINS: self.tr("No plugins enabled"),
         }
         return texts.get(reason, "") if reason is not None else ""

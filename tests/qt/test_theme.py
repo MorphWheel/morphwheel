@@ -37,9 +37,9 @@ def test_dark_and_light_follow_the_token_table() -> None:
     dark = Theme.build(Scheme.DARK, accent=WINDOWS_BLUE).palette
     light = Theme.build(Scheme.LIGHT, accent=WINDOWS_BLUE).palette
     # The disc is 92 % opaque (U5): 235/255.
-    assert (dark.disc.name(), dark.disc.alpha()) == ("#202020", 235)
-    assert (light.disc.name(), light.disc.alpha()) == ("#f3f3f3", 235)
-    assert dark.surface.name() == "#2c2c2c"
+    assert (dark.disc.name(), dark.disc.alpha()) == ("#161616", 235)
+    assert (light.disc.name(), light.disc.alpha()) == ("#dce0e6", 235)
+    assert dark.surface.name() == "#333333"
     assert light.surface.name() == "#ffffff"
     # #AARRGGBB tokens keep their alpha.
     assert (dark.text_secondary.alpha(), light.text_secondary.alpha()) == (0xC5, 0x9E)
@@ -162,3 +162,17 @@ def test_a_theme_choice_pins_or_releases_the_apps_scheme() -> None:
     for choice in ("light", "dark", "system"):
         apply_scheme_choice(choice, hints)  # type: ignore[arg-type]
     assert hints.calls == [Qt.ColorScheme.Light, Qt.ColorScheme.Dark, "unset"]
+
+
+@pytest.mark.parametrize("accent", ["#0078D4", "#4CC2FF", "#E81123", "#107C10", "#FFB900"])
+@pytest.mark.parametrize("scheme", [Scheme.LIGHT, Scheme.DARK])
+def test_the_hovered_slots_label_is_readable_for_any_accent(accent: str, scheme: Scheme) -> None:
+    """Audit W3: white on the Light accent measured 2.6:1. ``accent_fill`` is the accent moved
+    until its label reaches 4.5:1; the slots also stand apart from the disc (W4)."""
+    from morphwheel.ui.theme import contrast
+
+    palette = Theme.build(scheme, accent=QColor(accent)).palette
+    assert contrast(palette.accent_fill, palette.text_on_accent) >= 4.5
+    disc = QColor(palette.disc)
+    disc.setAlpha(255)
+    assert contrast(palette.surface, disc) >= 1.25  # it was 1.1 in Light

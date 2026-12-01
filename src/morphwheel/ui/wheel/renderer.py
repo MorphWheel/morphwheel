@@ -32,6 +32,12 @@ Rules:
   radius and what catches a drop is unchanged; the shadow is one smooth radial falloff under the
   opaque disc (it shows only outside it); a hub line that doesn't fit steps its font down once
   before it elides.
+- **The redesign (RD-56, S9):** a slot with nothing to offer (``EMPTY``) is not drawn at all; the
+  file's own format (``SOURCE``) is an outlined slot with a readable label, not a greyed one; the
+  hovered slot is ``accent_fill``, on which its label reads at 4.5:1 for any accent; the sentence
+  the 60 px hub can't hold (the file's name, "Convert to JPG", a reason) is the **caption**, a
+  pill under the disc and inside the halo; the text grows with the Large wheel (never below the
+  type ramp's sizes).
 """
 
 from __future__ import annotations
@@ -70,9 +76,13 @@ BULGE_PX = 4.0  # the hovered slot stands this much proud (phase-3 §3)
 SHADOW_SPREAD_PX = 22.0  # the falloff's reach past the disc, logical px at size M
 SHADOW_OFFSET_PX = 5.0  # lit from above: the shadow sits a little low
 CORNER_PX = 6.0  # the slots' rounded corners, logical px at size M
-HUB_STEP_DOWN_PX = 2  # a hub line that doesn't fit tries this much smaller before eliding
+HUB_STEP_DOWN_PX = 3  # a hub line that doesn't fit shrinks by up to this much before eliding
 SKELETON_BAR = (30.0, 6.0)  # the label placeholder while the plan is unknown
-HUB_PADDING = 6.0
+HUB_PADDING = 4.0
+CAPTION_GAP = 8.0  # between the disc (a bulging slot included) and the caption, at size M
+CAPTION_PAD = (10.0, 5.0)  # the pill's padding around its text: horizontal, vertical
+CAPTION_MARGIN = 4.0  # kept clear between the pill and the halo's edge
+SOURCE_OUTLINE_PX = 1.5  # the file's own format: an outlined slot
 GLYPH_GAP = 1.0  # between an icon and its label, logical px at size M
 
 
@@ -93,6 +103,7 @@ class Content:
     item_labels: tuple[str, ...] = ()
     glyphs: Mapping[SlotPos, Glyph] = field(default_factory=dict)
     item_glyphs: tuple[Glyph | None, ...] = ()
+    caption: str = ""  # one line under the disc: what the hub is too narrow to say
 
 
 @dataclass(frozen=True)
@@ -293,6 +304,7 @@ class WheelRenderer:
             p.setPen(QPen(edge, 1.5))
             p.drawEllipse(c, g.halo_r - 1.5, g.halo_r - 1.5)
         self._paint_hub(p, c, theme, g, content, dimmed)
+        self._paint_caption(p, c, theme, g, content.caption)
         p.end()
 
     # ----------------------------------------------------------------- slots
@@ -309,11 +321,15 @@ class WheelRenderer:
         pal = theme.palette
         view = content.view
         plan = view.plan if view is not None else None
-        p.setFont(theme.fonts.slot_label)
-        metrics = QFontMetricsF(theme.fonts.slot_label)
+        font = _scaled(theme.fonts.slot_label, g.scale)
+        p.setFont(font)
+        metrics = QFontMetricsF(font)
         for slot in SLOT_ORDER:
             angle = WheelGeometry.slot_angle(slot)
             state: SlotState | None = plan.slots[slot] if plan is not None else None
+            if state is not None and state.status is SlotStatus.EMPTY:
+                continue  # nothing to offer: no dead slot, the disc shows through (RD-56)
+            source = state is not None and state.status is SlotStatus.SOURCE and not dimmed
             bulge = frame.bulge.get(slot, 0.0)
             lit = max(bulge, frame.flash.get(slot, 0.0))
             outer = g.slot_outer_r + BULGE_PX * bulge
@@ -321,10 +337,13 @@ class WheelRenderer:
                 c, g.slot_inner_r, outer, angle, SLOT_SPAN_DEG - SLOT_GAP_DEG, CORNER_PX * g.scale
             )
             fill = QColor(pal.surface)
-            if state is not None and (state.status is SlotStatus.EMPTY or dimmed):
-                fill.setAlphaF(fill.alphaF() * 0.5)
-            fill = _mix(fill, pal.accent, lit)
-            p.setPen(QPen(pal.outline if lit < 0.5 else pal.accent, theme.border_width))
+            if dimmed or source:
+                fill.setAlphaF(fill.alphaF() * (0.0 if source else 0.5))
+            fill = _mix(fill, pal.accent_fill, lit)
+            if source and lit < 0.5:  # the file's own format: outlined, so it reads as "this one"
+                p.setPen(QPen(pal.text_secondary, max(SOURCE_OUTLINE_PX, theme.border_width)))
+            else:
+                p.setPen(QPen(pal.outline if lit < 0.5 else pal.accent_fill, theme.border_width))
             p.setBrush(fill)
             p.drawPath(wedge)
 
@@ -340,7 +359,9 @@ class WheelRenderer:
             label = content.labels.get(slot, "")
             if frame.labels > 0.0 and label:
                 color = pal.text
-                if state is not None and (not state.enabled or dimmed):
+                if source:
+                    color = pal.text_secondary
+                elif state is not None and (not state.enabled or dimmed):
                     color = pal.text_disabled
                 color = _mix(color, pal.text_on_accent, lit)
                 color.setAlphaF(color.alphaF() * frame.labels)
@@ -379,8 +400,9 @@ class WheelRenderer:
         p.setPen(QPen(pal.outline_surface, theme.border_width))
         p.setBrush(pal.disc)
         p.drawPath(ring)
-        p.setFont(theme.fonts.slot_label)
-        metrics = QFontMetricsF(theme.fonts.slot_label)
+        font = _scaled(theme.fonts.slot_label, g.scale)
+        p.setFont(font)
+        metrics = QFontMetricsF(font)
         view = content.view
         for index in range(arc.count):
             angle = arc.item_angle(index)
@@ -393,8 +415,8 @@ class WheelRenderer:
                 MORE_ITEM_SPAN_DEG - SLOT_GAP_DEG,
                 CORNER_PX * g.scale,
             )
-            p.setPen(QPen(pal.outline if lit < 0.5 else pal.accent, theme.border_width))
-            p.setBrush(_mix(QColor(pal.surface), pal.accent, lit))
+            p.setPen(QPen(pal.outline if lit < 0.5 else pal.accent_fill, theme.border_width))
+            p.setBrush(_mix(QColor(pal.surface), pal.accent_fill, lit))
             p.drawPath(item)
             label = content.item_labels[index] if index < len(content.item_labels) else ""
             if not label or frame.more_arc < 0.5:
@@ -430,9 +452,9 @@ class WheelRenderer:
                 y += half
         width = max(metrics.horizontalAdvance(label), 1.0) + 8
         p.setPen(color)
-        p.drawText(
-            QRectF(at.x() - width / 2, y - 10, width, 20), Qt.AlignmentFlag.AlignCenter, label
-        )
+        half = metrics.height() / 2 + 2
+        box = QRectF(at.x() - width / 2, y - half, width, 2 * half)
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter, label)
 
     # ----------------------------------------------------------------- the hub (C5)
     def _paint_hub(
@@ -455,8 +477,8 @@ class WheelRenderer:
         if not content.hub.top:
             return
         width = 2 * g.hub_r - 2 * HUB_PADDING
-        top_font = _fitting(theme.fonts.hub_top, content.hub.top, width)
-        bottom_font = theme.fonts.hub_bottom
+        top_font = _fitting(_scaled(theme.fonts.hub_top, g.scale), content.hub.top, width)
+        bottom_font = _scaled(theme.fonts.hub_bottom, g.scale)
         top_metrics, bottom_metrics = QFontMetricsF(top_font), QFontMetricsF(bottom_font)
         top = top_metrics.elidedText(content.hub.top, Qt.TextElideMode.ElideMiddle, width)
         bottom = bottom_metrics.elidedText(content.hub.bottom, Qt.TextElideMode.ElideMiddle, width)
@@ -484,6 +506,39 @@ class WheelRenderer:
                 Qt.AlignmentFlag.AlignCenter,
                 bottom,
             )
+
+    # ----------------------------------------------------------------- the caption (RD-56)
+    def _paint_caption(
+        self, p: QPainter, c: QPointF, theme: Theme, g: WheelGeometry, text: str
+    ) -> None:
+        """One line in a pill under the disc. It lies inside the halo, so the floor is under every
+        pixel of it, and it is clipped with everything else; too long a line is elided in the
+        middle, which keeps a file name's extension."""
+        if not text:
+            return
+        pal = theme.palette
+        font = _scaled(theme.fonts.toast_body, g.scale)
+        metrics = QFontMetricsF(font)
+        pad_x, pad_y = CAPTION_PAD
+        height = metrics.height() + 2 * pad_y
+        top = g.slot_outer_r + BULGE_PX + CAPTION_GAP * g.scale
+        reach = g.halo_r - CAPTION_MARGIN
+        bottom = min(top + height, reach - 1.0)
+        chord = 2 * math.sqrt(max(reach * reach - bottom * bottom, 0.0))  # the halo's width there
+        room = chord - 2 * pad_x
+        if room < metrics.averageCharWidth() * 4:
+            return
+        shown = metrics.elidedText(text, Qt.TextElideMode.ElideMiddle, room)
+        width = min(metrics.horizontalAdvance(shown) + 1.0, room) + 2 * pad_x
+        box = QRectF(c.x() - width / 2, c.y() + top, width, height)
+        pill = QPainterPath()
+        pill.addRoundedRect(box, height / 2, height / 2)
+        p.setPen(QPen(pal.outline_surface, theme.border_width))
+        p.setBrush(pal.surface)
+        p.drawPath(pill)
+        p.setFont(font)
+        p.setPen(pal.text)
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter, shown)
 
     # ----------------------------------------------------------------- the shadow
     def _shadow_for(self, size: QSize, dpr: float, theme: Theme, geometry: WheelGeometry) -> QImage:
@@ -618,13 +673,25 @@ def _rounded_sector(
     return path
 
 
-def _fitting(font: QFont, text: str, width: float) -> QFont:
-    """``font``, or one ``HUB_STEP_DOWN_PX`` smaller if that makes ``text`` fit ``width``."""
-    if not text or QFontMetricsF(font).horizontalAdvance(text) <= width:
+def _scaled(font: QFont, scale: float) -> QFont:
+    """``font`` grown with the wheel (size L); never smaller than the type ramp's own size, so
+    the Small wheel keeps readable text."""
+    if scale <= 1.0:
         return font
-    smaller = QFont(font)
-    smaller.setPixelSize(max(1, font.pixelSize() - HUB_STEP_DOWN_PX))
-    return smaller
+    out = QFont(font)
+    out.setPixelSize(round(font.pixelSize() * scale))
+    return out
+
+
+def _fitting(font: QFont, text: str, width: float) -> QFont:
+    """``font``, or the first size up to ``HUB_STEP_DOWN_PX`` smaller at which ``text`` fits."""
+    out = font
+    for step in range(1, HUB_STEP_DOWN_PX + 1):
+        if not text or QFontMetricsF(out).horizontalAdvance(text) <= width:
+            break
+        out = QFont(font)
+        out.setPixelSize(max(1, font.pixelSize() - step))
+    return out
 
 
 def _mix(a: QColor, b: QColor, t: float) -> QColor:

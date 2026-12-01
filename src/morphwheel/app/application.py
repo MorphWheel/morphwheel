@@ -56,7 +56,7 @@ from morphwheel.core.jobs import DropRequest, JobResult
 from morphwheel.core.versions import Release
 from morphwheel.engine import engines
 from morphwheel.engine.dispatcher import JobDispatcher
-from morphwheel.engine.undo import UndoRegistry
+from morphwheel.engine.undo import UndoRegistry, UndoStatus
 from morphwheel.engine.updates import UpdateError, VerifiedInstaller
 from morphwheel.engine.worker_pool import (
     DEFAULT_SIZE,
@@ -79,6 +79,7 @@ from morphwheel.ui import symbols
 from morphwheel.ui.dialogs import DetailsWindow, ElevatedChoice, HeicConsent, PluginTrustPrompt
 from morphwheel.ui.dialogs import ask_elevated as ask_elevated_dialog
 from morphwheel.ui.dialogs import explain_failed_restart as explain_failed_restart_dialog
+from morphwheel.ui.help_window import HelpWindow
 from morphwheel.ui.icon import app_icon
 from morphwheel.ui.onboarding import ONBOARDING_DELAY_MS, ONBOARDING_KEY, onboarding_toast
 from morphwheel.ui.settings_window import SettingsWindow
@@ -94,6 +95,7 @@ from morphwheel.ui.toasts.model import (
     heic_offer_toast,
     heic_removed_toast,
     heic_working_toast,
+    paused_toast,
     toast_for,
     undo_toast,
     up_to_date_toast,
@@ -125,6 +127,7 @@ UPDATE_TOAST_KEY = "update"
 # quit (/update=1, ``morphwheel.iss``) and starts the new version.
 INSTALLER_ARGS = ("/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCANCEL", "/update=1")
 INSTALL_QUIET_MS = 4000  # idle this long (no drag, no job) before quitting to install
+PAUSED_KEY = "paused"  # the note a paused start shows (RD-57)
 DETACHED_PROCESS = 0x00000008
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
@@ -384,6 +387,10 @@ class Application:
         self.toasts.settings_clicked.connect(self.show_settings)
         self.toasts.closed.connect(self._on_toast_closed)
         self.toasts.install_heic_clicked.connect(self._ask_install_heic)
+        self.toasts.help_clicked.connect(self.show_help)
+        self.toasts.resume_clicked.connect(self._on_resume)
+        self.help_window: HelpWindow | None = None
+        self._last: tuple[str, Path] | None = None  # the last job with outputs: id, first file
         if self._instance is not None:
             self._instance.settings_requested.connect(self.show_settings)
         self.window.engine_missing.connect(self._offer_heic)
@@ -396,8 +403,10 @@ class Application:
         self.tray = TrayIcon(motion_enabled=motion, light_taskbar=system.light_taskbar)
         self.tray.pause_toggled.connect(self._on_pause_toggled)
         self.tray.settings_requested.connect(self.show_settings)
-        self.tray.log_folder_requested.connect(self._on_log_folder_requested)
         self.tray.about_requested.connect(self._on_about_requested)
+        self.tray.help_requested.connect(self.show_help)
+        self.tray.undo_last_requested.connect(self._on_undo_last)
+        self.tray.show_last_requested.connect(self._on_show_last)
         self.tray.quit_requested.connect(self.qapp.quit)
         self.tray.alert_clicked.connect(self._on_details)
         # Updates (RD-43, RD-45): a daily check, the toast and the tray item, one click to update.
@@ -459,6 +468,7 @@ class Application:
         if self._instance is not None:
             self._instance.listen()  # later starts knock here to open the settings
         self._schedule_onboarding()
+        self._schedule_paused_note()
 
     def stop(self) -> None:
         self.updater.stop()  # a check in flight finishes quietly
@@ -471,6 +481,8 @@ class Application:
             self._engine_job = None
         if self.settings_window is not None:
             self.settings_window.hide()  # flushes a pending slider save
+        if self.help_window is not None:
+            self.help_window.hide()
         self.tray.hide()
         self.controller.stop()
         self.toasts.dismiss_all()
@@ -506,6 +518,8 @@ class Application:
             self.controller.resume()
         self.window.apply_size(settings.wheel_size)  # U4: waits for the hide if the wheel shows
         self.tray.set_paused(settings.paused)
+        if not settings.paused:
+            self.toasts.dismiss(PAUSED_KEY)  # the note, if it is still up, has been answered
         self.tray.set_trigger_key(settings.trigger_key)
         self.updater.enabled = settings.updates.check
         self.updater.skipped = settings.updates.skipped
@@ -611,6 +625,9 @@ class Application:
     def _on_job_finished(self, result: JobResult) -> None:
         job = self._jobs.pop(result.job_id, None)
         self.undo.record(result.job_id, result.outputs)
+        if result.outputs:  # RD-57: the tray's two items speak of this job from now on
+            self._last = (result.job_id, result.outputs[0].path)
+            self.tray.set_last_result(undo=True, show=True)
         model = toast_for(result)
         self.toasts.show(model, screen=job.screen if job else None, key=result.job_id)
         if self.dispatcher.active_jobs == 0:  # the dispatcher drops the job before it emits
@@ -647,6 +664,10 @@ class Application:
             self.settings_window.plugins_folder_requested.connect(self._open_plugins_folder)
             self.settings_window.rescan_requested.connect(self.rescan_plugins)
             self.settings_window.check_updates_requested.connect(self.check_for_updates)
+            self.settings_window.help_requested.connect(self.show_help)
+            self.settings_window.log_folder_requested.connect(self._on_log_folder_requested)
+            self.settings_window.update_requested.connect(self.start_update)
+            self.settings_window.set_update_available(self.updater.release is not None)
             if self.updater.release is not None:
                 self._update_status(self._available_text(self.updater.release))
             self._push_plugins()
@@ -656,6 +677,27 @@ class Application:
 
     def _on_about_requested(self) -> None:
         self.show_settings("about")
+
+    def _on_resume(self) -> None:
+        self._on_pause_toggled(False)
+
+    def show_help(self) -> None:
+        """The "How to use" window (RD-57): one window, built on first use. Never while the wheel
+        is up (C1), for the reason ``show_settings`` gives."""
+        if self.window.isVisible():
+            log.info("help window not opened: a drag is in progress")
+            return
+        if self.help_window is None:
+            self.help_window = HelpWindow(self.settings_store.settings.trigger_key)
+        self.help_window.open_and_raise()
+
+    def _on_undo_last(self) -> None:
+        if self._last is not None:
+            self._on_undo(self._last[0])
+
+    def _on_show_last(self) -> None:
+        if self._last is not None:
+            self._on_show_in_folder(self._last[1])
 
     def _on_log_folder_requested(self) -> None:
         if not shell.open_folder(self.paths.logs_dir):
@@ -692,8 +734,12 @@ class Application:
             )
 
     def _update_status(self, text: str, *, busy: bool = False) -> None:
+        """About's line and its buttons: Update now shows while a release waits and nothing
+        is being checked or downloaded."""
         if self.settings_window is not None:
             self.settings_window.set_update_status(text, busy=busy)
+            waiting = self.updater.release is not None and not busy
+            self.settings_window.set_update_available(waiting)
 
     @staticmethod
     def _available_text(release: Release) -> str:
@@ -792,8 +838,14 @@ class Application:
             onboarding_toast(settings.trigger_key), ONBOARDING_DELAY_MS, key=ONBOARDING_KEY
         )
 
+    def _schedule_paused_note(self) -> None:
+        """A start that finds the pause on says so (RD-57; audit F3): Pause survives a restart,
+        and a wheel that never opens says nothing by itself."""
+        if self.settings_store.settings.paused:
+            self.toasts.show_later(paused_toast(), ONBOARDING_DELAY_MS, key=PAUSED_KEY)
+
     def _on_toast_closed(self, key: str) -> None:
-        if key == ONBOARDING_KEY:  # Got it, Settings or ✕
+        if key == ONBOARDING_KEY:  # Got it, How to use or ✕
             self._finish_onboarding()
 
     def _finish_onboarding(self) -> None:
@@ -885,6 +937,11 @@ class Application:
     def _on_undo(self, job_id: str) -> None:
         outcome = self.undo.undo(job_id)  # D5: only what this job created, only if unchanged
         self.toasts.show(undo_toast(outcome), key=job_id)  # lands on the replaced toast's screen
+        if self._last is not None and self._last[0] == job_id:  # an undo is one shot
+            kept = (UndoStatus.CHANGED, UndoStatus.REFUSED)  # still on disk, not undone
+            left = next((i.path for i in outcome.items if i.status in kept), None)
+            self._last = (job_id, left) if left is not None else None
+            self.tray.set_last_result(undo=False, show=self._last is not None)
 
     def _on_show_in_folder(self, path: object) -> None:
         if isinstance(path, Path) and not shell.reveal_in_explorer(path):

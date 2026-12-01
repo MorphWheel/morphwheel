@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Morphwheel: free drag-and-drop image converter for Windows</title>
-  <meta name="description" content="Shift-drag an image in File Explorer and drop it on JPG, PNG, WebP, AVIF, PDF or ICO. The copy lands next to the original. Free, open source, and your images stay on your PC.">
+  <title>Morphwheel: free drag-and-drop file converter for Windows</title>
+  <meta name="description" content="Shift-drag a file in File Explorer and drop it on a format. Images today (JPG, PNG, WebP, AVIF, PDF, ICO), documents next. Free, open source, and your files stay on your PC.">
   <link rel="canonical" href="https://morphwheel.yuvalrahamim.com/">
   <meta name="author" content="Yuval Rahamim">
   <meta name="color-scheme" content="dark light">
-  <meta name="theme-color" content="#0c0c0d" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#141211" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#fbfbfa" media="(prefers-color-scheme: light)">
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="icon" href="assets/icon-256.png" type="image/png" sizes="256x256">
@@ -16,7 +16,7 @@
 
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Morphwheel">
-  <meta property="og:title" content="Morphwheel: drag, Shift, drop to convert images on Windows">
+  <meta property="og:title" content="Morphwheel: drag, Shift, drop to convert files on Windows">
   <meta property="og:description" content="A wheel of formats at your cursor, right in File Explorer. Free and open source.">
   <meta property="og:url" content="https://morphwheel.yuvalrahamim.com/">
   <meta property="og:image" content="https://morphwheel.yuvalrahamim.com/assets/og.png">
@@ -32,9 +32,10 @@
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "Morphwheel",
-    "description": "A Windows utility that converts images during a drag in File Explorer: press Shift while dragging, and a wheel of formats appears at the cursor. Dropping the file on a format saves a converted copy next to the original.",
+    "description": "A Windows utility that converts files during a drag in File Explorer, starting with images: press Shift while dragging, and a wheel of formats appears at the cursor. Dropping the file on a format saves a converted copy next to the original.",
     "url": "https://morphwheel.yuvalrahamim.com/",
-    "downloadUrl": "https://github.com/MorphWheel/morphwheel/releases/latest",
+    "downloadUrl": "https://github.com/MorphWheel/morphwheel/releases/download/v0.3.0/morphwheel-0.3.0-setup.exe",
+    "softwareVersion": "0.3.0",
     "applicationCategory": "UtilitiesApplication",
     "operatingSystem": "Windows 11, Windows 10 22H2",
     "isAccessibleForFree": true,
@@ -67,11 +68,15 @@
       { "@type": "Question", "name": "Is it free?",
         "acceptedAnswer": { "@type": "Answer", "text": "Yes. Morphwheel is free and open source under the MIT license, with no trial, no account and no ads." } },
       { "@type": "Question", "name": "Does it upload my files?",
-        "acceptedAnswer": { "@type": "Answer", "text": "No. Conversions run on your PC and your images are never sent anywhere. Morphwheel checks GitHub for a new version once a day (you can turn that off), and downloads only what you ask for: an update, or the optional HEIC support." } },
+        "acceptedAnswer": { "@type": "Answer", "text": "No. Conversions run on your PC and your files are never sent anywhere. Morphwheel checks GitHub for a new version once a day (you can turn that off), and downloads only what you ask for: an update, or the optional HEIC support." } },
       { "@type": "Question", "name": "Which Windows versions does it run on?",
         "acceptedAnswer": { "@type": "Answer", "text": "Windows 11, 64-bit. Windows 10 22H2 is best-effort. The installer needs no administrator rights." } },
       { "@type": "Question", "name": "Can it convert HEIC photos from an iPhone?",
-        "acceptedAnswer": { "@type": "Answer", "text": "Yes, after a one-time optional download of the HEIC engine from Settings. It isn't bundled because its codecs are GPL-licensed." } },
+        "acceptedAnswer": { "@type": "Answer", "text": "Yes, after a one-time optional download of HEIC support from Settings. It isn't bundled because its codecs are GPL-licensed." } },
+      { "@type": "Question", "name": "Windows warned me about the installer. Is it safe?",
+        "acceptedAnswer": { "@type": "Answer", "text": "Morphwheel is open source and its installer isn't code-signed yet, so Windows SmartScreen may warn the first time you open it. Each release lists checksums to verify the download. A PC with Smart App Control or a company policy that blocks unsigned apps won't run it until it is signed." } },
+      { "@type": "Question", "name": "Does it convert PDF, Word or Excel files?",
+        "acceptedAnswer": { "@type": "Answer", "text": "Not yet. Today Morphwheel converts images, and can save an image as a PDF. Converting documents (PDF, Word, Excel) is planned." } },
       { "@type": "Question", "name": "Can I change how the wheel looks?",
         "acceptedAnswer": { "@type": "Answer", "text": "Yes. The wheel comes in three sizes and follows a light or dark theme. The key is always Shift." } },
       { "@type": "Question", "name": "Can I add more formats?",
@@ -92,26 +97,28 @@
       <nav aria-label="Main">
         <a href="#faq">FAQ</a>
         <a class="wide-only" href="https://github.com/MorphWheel/morphwheel">GitHub</a>
-        <a class="pill" href="https://github.com/MorphWheel/morphwheel/releases/latest">Download</a>
+        <a class="pill" href="https://github.com/MorphWheel/morphwheel/releases/download/v0.3.0/morphwheel-0.3.0-setup.exe">Download</a>
       </nav>
     </div>
   </header>
 
   <main id="main">
-    <section class="hero wrap">
+    <div class="lead">
+    <section class="hero">
       <h1>Drag. Shift. Drop.</h1>
       <p class="lede">
-        Convert images without leaving File Explorer. Press Shift mid&#8209;drag, drop the file on a
-        format, and the converted copy appears right next to the original.
+        Convert files right in File Explorer. Nothing to open, nothing to upload.
       </p>
       <div class="actions">
-        <a class="button" href="https://github.com/MorphWheel/morphwheel/releases/latest">Download for Windows</a>
-        <a class="link" href="https://github.com/MorphWheel/morphwheel">View source →</a>
+        <a class="button big" href="https://github.com/MorphWheel/morphwheel/releases/download/v0.3.0/morphwheel-0.3.0-setup.exe">Download for Windows</a>
       </div>
-      <p class="meta">Free and open source · Windows 11 · Converts on your PC</p>
+      <p class="meta version">Version 0.3.0 · 25 MB · Free · Windows 11</p>
+      <p class="meta alt">
+        <a class="link" href="https://github.com/MorphWheel/morphwheel/releases/latest">Other downloads on GitHub →</a>
+      </p>
     </section>
 
-    <section class="demo-wrap wrap" aria-label="Demo">
+    <section class="demo-wrap" aria-label="Demo">
       <input type="checkbox" id="pause" class="pause-input" aria-label="Pause the demo">
       <label for="pause" class="pause"><span class="when-playing">Pause</span><span class="when-paused">Play</span></label>
       <!-- One CSS timeline (10 s, see styles.css). The wheel and toast images are drawn by the app
@@ -161,7 +168,7 @@
           <div class="toast">
             <picture>
               <source srcset="assets/toast-light.webp" media="(prefers-color-scheme: light)">
-              <img src="assets/toast-dark.webp" alt="" width="720" height="224">
+              <img src="assets/toast-dark.webp" alt="" width="720" height="248">
             </picture>
           </div>
 
@@ -180,6 +187,7 @@
         <li class="c4">The copy lands next to the original, which stays untouched</li>
       </ol>
     </section>
+    </div>
 
     <section class="facts wrap" aria-labelledby="facts-title">
       <h2 id="facts-title" class="sr-only">Features</h2>
@@ -192,7 +200,7 @@
       <div>
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
         <h3>Private by design</h3>
-        <p>Your images never leave your PC. No uploads, no account, no telemetry.</p>
+        <p>Your files never leave your PC. No uploads, no account, no telemetry.</p>
       </div>
       <div>
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
@@ -202,8 +210,8 @@
       <div>
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5Z"/><path d="m3 13 9 5 9-5"/></svg>
         <h3>Whole selections</h3>
-        <p>Drop many files at once. Formats that can't take them are dimmed, and the wheel says
-          why.</p>
+        <p>Drop many files at once. Formats that can't take them are dimmed, and a line under
+          the wheel says why.</p>
       </div>
       <div>
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>
@@ -219,20 +227,41 @@
 
     <section class="formats wrap" aria-labelledby="formats-title">
       <h2 id="formats-title" class="sr-only">Formats</h2>
-      <p><span>From</span> JPG · PNG · WebP · AVIF · BMP · TIFF · GIF · HEIC</p>
+      <p><span>From</span> JPG · PNG · WebP · AVIF · BMP · TIFF · GIF (still) · HEIC</p>
       <p><span>To</span> JPG · PNG · WebP · AVIF · PDF · ICO</p>
       <p><span>Compress</span> a smaller copy, at most 2048 px on its longest side, kept only if it's smaller</p>
     </section>
 
+    <section class="next wrap" aria-labelledby="next-title">
+      <h2 id="next-title">Images today. Documents next.</h2>
+      <p>Morphwheel converts images now. PDF, Word and Excel conversions are planned, with
+        the same gesture: drag, Shift, drop.</p>
+    </section>
+
     <section id="install" class="install wrap">
       <h2>Get Morphwheel</h2>
-      <div class="install-row">
-        <a class="button" href="https://github.com/MorphWheel/morphwheel/releases/latest">Download the installer</a>
-        <span class="meta">Windows 11 · 64-bit · No administrator rights needed</span>
-      </div>
+      <ol class="steps">
+        <li>
+          <h3>Download</h3>
+          <p>One file, 25 MB. Version 0.3.0 for Windows 11, 64-bit.</p>
+          <a class="button" href="https://github.com/MorphWheel/morphwheel/releases/download/v0.3.0/morphwheel-0.3.0-setup.exe">Download the installer</a>
+        </li>
+        <li>
+          <h3>Install</h3>
+          <p>Open the file and click Install. It needs no administrator rights and installs for
+            you only.</p>
+        </li>
+        <li>
+          <h3>Convert</h3>
+          <p>Start dragging an image in File Explorer, press Shift, and drop it on a format.
+            Morphwheel waits in the tray, next to the clock.</p>
+        </li>
+      </ol>
       <p class="meta note">
         The installer isn't code-signed yet, so Windows SmartScreen may show a warning the first
-        time. Each release lists its checksums if you want to verify the download.
+        time. Prefer GitHub? The
+        <a href="https://github.com/MorphWheel/morphwheel/releases/latest">release page</a>
+        has every version and the checksums to verify a download.
       </p>
     </section>
 
@@ -245,7 +274,7 @@
       </details>
       <details>
         <summary>Does it upload my files?</summary>
-        <p>No. Conversions run on your PC and your images are never sent anywhere. Morphwheel checks
+        <p>No. Conversions run on your PC and your files are never sent anywhere. Morphwheel checks
           GitHub for a new version once a day (you can turn that off), and downloads only what you
           ask for: an update, or the optional HEIC support.</p>
       </details>
@@ -256,8 +285,20 @@
       </details>
       <details>
         <summary>Can it convert HEIC photos from an iPhone?</summary>
-        <p>Yes, after a one-time optional download of the HEIC engine from Settings. It isn't
+        <p>Yes, after a one-time optional download of HEIC support from Settings. It isn't
           bundled because its codecs are GPL-licensed.</p>
+      </details>
+      <details>
+        <summary>Windows warned me about the installer. Is it safe?</summary>
+        <p>Morphwheel is open source and its installer isn't code-signed yet, so Windows SmartScreen
+          may warn the first time you open it. Each release lists checksums to verify the download.
+          A PC with Smart App Control or a company policy that blocks unsigned apps won't run it
+          until it is signed.</p>
+      </details>
+      <details>
+        <summary>Does it convert PDF, Word or Excel files?</summary>
+        <p>Not yet. Today Morphwheel converts images, and can save an image as a PDF. Converting
+          documents (PDF, Word, Excel) is planned.</p>
       </details>
       <details>
         <summary>Can I change how the wheel looks?</summary>

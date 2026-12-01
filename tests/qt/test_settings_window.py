@@ -314,7 +314,7 @@ def test_the_plugins_page_shows_the_registry_the_app_pushes(window: SettingsWind
     texts = [window.plugin_list.item(i).text() for i in range(2)]
     assert texts[0] == "Sample plugin 1.2  ·  PNG → BMP, GIF"
     assert texts[1] == "HEIC Pro 1.2  ·  JPG, PNG, WebP, … → TIFF"  # the inputs are capped
-    assert window.arc_note.text() == "The More arc shows up to 6 targets."
+    assert window.arc_note.text() == "The wheel's More menu shows up to 6 formats."
 
     window.set_plugins(
         registry(broken=True), "the plugins folder is a link; it must be a real folder"
@@ -339,10 +339,10 @@ def test_the_arc_note_counts_the_overflow(window: SettingsWindow) -> None:
     )
     discovery = Discovery((builtin_manifest(), many), (), Path("C:/plugins"))  # type: ignore[arg-type]
     window.set_plugins(build_registry(discovery, PluginPrefs(enabled=("many",))))
-    assert window.arc_note.text() == "1 enabled target left out of the More arc."
+    assert window.arc_note.text() == "1 enabled format left out of the wheel's More menu."
     discovery = Discovery((builtin_manifest(), many, SAMPLE), (), Path("C:/plugins"))  # type: ignore[arg-type]
     window.set_plugins(build_registry(discovery, PluginPrefs(enabled=("many", "sample"))))
-    assert window.arc_note.text() == "3 enabled targets left out of the More arc."
+    assert window.arc_note.text() == "3 enabled formats left out of the wheel's More menu."
 
 
 def test_checking_a_row_asks_and_unchecking_writes(
@@ -552,6 +552,10 @@ def test_the_about_page_shows_the_icon_the_version_and_the_settings_file(
     window: SettingsWindow, store: SettingsStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     window.select_page("about")
+    asked: list[str] = []
+    window.help_requested.connect(lambda: asked.append("help"))
+    window.help_button.click()  # RD-57: the app shows the window
+    assert asked == ["help"]
     assert window.version_label.text() == "Version 0.1.0"
     page = window.pages.currentWidget()
     assert any(
@@ -667,3 +671,35 @@ def test_the_new_controls_are_named_for_screen_readers(window: SettingsWindow) -
     assert window.size_picker.accessibleDescription() == "Large"  # the fixture's L
     window.wheel_size.button(0).click()
     assert window.size_picker.accessibleDescription() == "Small"
+
+
+def test_the_conversion_page_says_where_files_go_and_names_its_sliders(
+    window: SettingsWindow,
+) -> None:
+    """RD-59 (audit T6): the output rule and Compress, said; the sliders named for a reader."""
+    assert "next to the original" in window.output_note.text()
+    assert "a number is added" in window.output_note.text()
+    assert "(compressed)" in window.compress_note.text()
+    assert window.jpeg_quality.slider.accessibleName() == "JPG quality"
+    assert window.webp_quality.slider.accessibleName() == "WebP quality"
+    assert window.avif_quality.slider.accessibleName() == "AVIF quality"
+    assert window.compress_quality.slider.accessibleName() == "Compress quality"
+    assert window.minimumHeight() <= 464  # a 1366 by 768 screen at 150 %, less the taskbar
+    assert window.minimumWidth() <= 910
+
+
+def test_about_offers_the_update_and_the_logs(window: SettingsWindow) -> None:
+    """RD-59 (audit T6, T7): Update now only while one waits; the log folder lives here."""
+    window.select_page("about")
+    asked: list[str] = []
+    window.update_requested.connect(lambda: asked.append("update"))
+    window.log_folder_requested.connect(lambda: asked.append("logs"))
+    assert window.update_button.isHidden()
+    assert window.check_updates_button.text() == "Check for updates"
+    window.set_update_available(True)
+    assert not window.update_button.isHidden()
+    window.update_button.click()
+    window.log_folder_button.click()
+    assert asked == ["update", "logs"]
+    window.set_update_available(False)
+    assert window.update_button.isHidden()

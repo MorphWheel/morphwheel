@@ -136,7 +136,7 @@ PLUGIN_ID_ROLE = Qt.ItemDataRole.UserRole
 MAX_INPUTS_SHOWN = 3  # a row says "JPG, PNG, WebP… → TIFF", not the whole list
 BROKEN_LIST_HEIGHT = 120  # a few two-line rows; the rest scroll
 MIN_WIDTH = 760
-MIN_HEIGHT = 520
+MIN_HEIGHT = 440  # fits a 1366 by 768 screen at 150 % (the pages scroll)
 # The look (RD-44): Windows 11's Settings, from the palette (no stylesheet).
 SIDEBAR_WIDTH = 200
 PAGE_MARGIN = 24
@@ -421,6 +421,9 @@ class SettingsWindow(QWidget):
     plugins_folder_requested = Signal()
     rescan_requested = Signal()
     check_updates_requested = Signal()  # About's button (RD-43): the app checks now
+    update_requested = Signal()  # About's "Update now", shown while a newer version waits
+    log_folder_requested = Signal()  # About's "Open folder" for the logs (RD-59)
+    help_requested = Signal()  # About's "How to use" (RD-57): the app shows the window
 
     def __init__(
         self,
@@ -641,6 +644,14 @@ class SettingsWindow(QWidget):
         page = QWidget()
         column = _page_column(page)
         low, high = QUALITY_RANGE
+        self.output_note = _secondary(
+            translate(
+                "Settings",
+                "New files are saved next to the original, with the same name and the new "
+                "format's ending. Nothing is replaced: if the name is taken, a number is added.",
+            )
+        )
+        column.addWidget(self.output_note)
         column.addWidget(_section(translate("Settings", "Quality")))
         quality = _Card()
         rows = {}
@@ -650,6 +661,7 @@ class SettingsWindow(QWidget):
             ("avif", translate("Settings", "AVIF quality")),
         ):
             rows[field] = _SliderRow(field, low, high)
+            rows[field].slider.setAccessibleName(label)
             rows[field].committed.connect(self._on_quality)
             quality.add_row(_SettingRow(label, "", rows[field], wide=True))
         self.jpeg_quality, self.webp_quality, self.avif_quality = rows.values()
@@ -659,6 +671,14 @@ class SettingsWindow(QWidget):
         )
 
         column.addWidget(_section(translate("Settings", "Compress")))
+        self.compress_note = _secondary(
+            translate(
+                "Settings",
+                "Compress makes a smaller copy in the same format, named "
+                '"name (compressed)". The original stays as it is.',
+            )
+        )
+        column.addWidget(self.compress_note)
         preset = _Card()
         self.longest_side = QSpinBox()
         self.longest_side.setRange(*LONGEST_SIDE_RANGE)
@@ -673,6 +693,7 @@ class SettingsWindow(QWidget):
             )
         )
         self.compress_quality = _SliderRow("quality", low, high)
+        self.compress_quality.slider.setAccessibleName(translate("Settings", "Compress quality"))
         self.compress_quality.committed.connect(self._on_compress)
         preset.add_row(
             _SettingRow(translate("Settings", "Quality"), "", self.compress_quality, wide=True)
@@ -721,7 +742,7 @@ class SettingsWindow(QWidget):
             translate(
                 "Settings",
                 "No plugins installed. Copy a plugin folder into the plugins folder, then click "
-                "Rescan.",
+                "Refresh list.",
             )
         )
         self.plugins_empty.setWordWrap(True)
@@ -743,8 +764,8 @@ class SettingsWindow(QWidget):
         self.order_hint = _secondary(
             translate(
                 "Settings",
-                "The order of the rows is the order of the More arc: drag a row, or use Move up "
-                "and Move down. A check box enables a plugin.",
+                "The rows' order is the order of the formats in the wheel's More menu: drag a "
+                "row, or use Move up and Move down. A check box turns a plugin on.",
             )
         )
         card.add_widget(self.order_hint)
@@ -763,7 +784,7 @@ class SettingsWindow(QWidget):
         self.open_plugins_folder = QPushButton(translate("Settings", "Open plugins folder"))
         self.open_plugins_folder.setAutoDefault(False)
         self.open_plugins_folder.clicked.connect(self.plugins_folder_requested)
-        self.rescan = QPushButton(translate("Settings", "Rescan"))
+        self.rescan = QPushButton(translate("Settings", "Refresh list"))
         self.rescan.setAutoDefault(False)
         self.rescan.clicked.connect(self.rescan_requested)
         buttons.addWidget(self.open_plugins_folder, 0)
@@ -818,7 +839,7 @@ class SettingsWindow(QWidget):
             translate(
                 "Settings",
                 "Drag a file in File Explorer, press Shift, and drop it on a format. "
-                "Open source under the MIT license.",
+                "Free and open source (MIT license).",
             )
         )
         blurb.setWordWrap(True)
@@ -837,15 +858,37 @@ class SettingsWindow(QWidget):
         card.add_widget(self.links)
         column.addWidget(card)
 
+        guide = _Card()
+        self.help_button = QPushButton(translate("Settings", "How to use"))
+        self.help_button.setAutoDefault(False)
+        self.help_button.clicked.connect(self.help_requested)
+        guide.add_row(
+            _SettingRow(
+                translate("Settings", "How to use"),
+                translate("Settings", "The gesture in three steps, and what to check."),
+                self.help_button,
+            )
+        )
+        column.addWidget(guide)
+
         column.addWidget(_section(translate("Settings", "Updates")))
         updates = _Card()
         self.check_updates_button = QPushButton(translate("Settings", "Check for updates"))
         self.check_updates_button.setAutoDefault(False)
         self.check_updates_button.clicked.connect(self.check_updates_requested)
+        self.update_button = QPushButton(translate("Settings", "Update now"))
+        self.update_button.setAutoDefault(False)
+        self.update_button.clicked.connect(self.update_requested)
+        self.update_button.setVisible(False)
+        update_buttons = QWidget()
+        update_row = QHBoxLayout(update_buttons)
+        update_row.setContentsMargins(0, 0, 0, 0)
+        update_row.addWidget(self.update_button, 0)
+        update_row.addWidget(self.check_updates_button, 0)
         self._update_row = _SettingRow(
-            translate("Settings", "Check for updates"),
+            translate("Settings", "Latest version"),
             translate("Settings", "See whether a newer version is out."),
-            self.check_updates_button,
+            update_buttons,
         )
         updates.add_row(self._update_row)
         column.addWidget(updates)
@@ -863,9 +906,23 @@ class SettingsWindow(QWidget):
                 plain_description=True,
             )
         )
+        self.log_folder_button = QPushButton(translate("Settings", "Open folder"))
+        self.log_folder_button.setAutoDefault(False)
+        self.log_folder_button.clicked.connect(self.log_folder_requested)
+        files.add_row(
+            _SettingRow(
+                translate("Settings", "Logs"),
+                translate("Settings", "Attach the newest one when you report a problem."),
+                self.log_folder_button,
+            )
+        )
         column.addWidget(files)
         column.addStretch(1)
         return page
+
+    def set_update_available(self, available: bool) -> None:
+        """About's "Update now", while a newer version waits (the app says; audit T6)."""
+        self.update_button.setVisible(available)
 
     def _open_settings_folder(self) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._store.path.parent)))
@@ -999,10 +1056,13 @@ class SettingsWindow(QWidget):
         overflow = registry.more_overflow
         if overflow:
             note = translate(
-                "Settings", "%n enabled target(s) left out of the More arc.", None, overflow
+                "Settings",
+                "%n enabled format(s) left out of the wheel's More menu.",
+                None,
+                overflow,
             )
         else:
-            note = translate("Settings", "The More arc shows up to %1 targets.").replace(
+            note = translate("Settings", "The wheel's More menu shows up to %1 formats.").replace(
                 "%1", str(MORE_ARC_MAX)
             )
         self.arc_note.setText(note)

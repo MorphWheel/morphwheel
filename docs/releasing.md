@@ -40,7 +40,9 @@ touches GitHub or the release key.
 
 9. On a PC with the previous version installed, choose *Check for updates* in Settings › About
    and let it update itself (checklist rows C45–C47).
-10. Update the README if the download or the status line changed.
+10. Point the website at the new version and push it (`docs/website.md`, *The download*):
+    `.venv\Scripts\python.exe tools\site_version.py <version> --size-mb <size>`.
+11. Update the README if the download or the status line changed.
 
 The key file never enters the repository, a chat, or an upload. Its offline backup is the only
 way to keep signing if this PC is lost (RD-45).

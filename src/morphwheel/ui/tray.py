@@ -4,23 +4,29 @@ Rules:
 
 - **States, by precedence:** an alert (a critical result the user hasn't looked at) over working
   over paused over normal. An alert must be seen; a paused app can still finish a job.
-- **The icon is painted, not loaded:** a ``QIconEngine`` draws the app's mark in one ink (RD-49:
-  four slots, the north-east one lifted, the hub empty) at exactly the size the shell asks for, at
-  any DPI, so no image-format plugin is needed. It is
-  white on a dark taskbar and near-black on a light one; the taskbar's mode arrives as a callable
+- **The icon is painted, not loaded:** a ``QIconEngine`` draws the app's mark in one ink (RD-58:
+  the split disc, its upper half solid and its lower half lighter, without the plate) at exactly
+  the size the shell asks for, at any DPI, so no image-format plugin is needed. It is white on a
+  dark taskbar and near-black on a light one; the taskbar's mode arrives as a callable
   (``platform.system.light_taskbar``: this package imports no Win32, P2) and is re-read on every
   refresh and on a colour-scheme change.
-- **Working:** the wheel turns 45° a frame, eight frames a second, its slots dimmed and the lifted
-  one bright, so the bright slot sweeps round (phase-3 §8's walking arc, in the new mark). With
-  Windows' animations off (C7) there is no timer at all: a solid dot in the centre instead. The
-  timer runs only while the effective state is working and the icon is shown.
-- **Pause is a setting.** The menu's "Pause Morphwheel" asks (``pause_toggled``); the settings
-  store answers through ``set_paused``, which checks the action without firing it again. The
-  action's check state is the only pause state kept here.
-- **Signals out, nothing done here:** settings, the log folder, about, quit and the alert's
-  details are the app's to act on. ``Trigger`` (a left click, or Enter on a focused icon) shows
-  the alerts if there are any, else asks for the settings. ``DoubleClick`` is ignored: on Windows
-  it follows a ``Trigger`` that already acted.
+- **Working:** the cut turns 45° a frame, eight frames a second, so the two halves circle each
+  other (phase-3 §8's motion, in the new mark). With Windows' animations off (C7) there is no
+  timer at all: both halves dim and a solid dot sits in the centre instead. The timer runs only
+  while the effective state is working and the icon is shown.
+- **Pause is a setting.** The menu's item asks (``pause_toggled``) and the settings store answers
+  through ``set_paused``. The item is a plain command that names what a click does: "Pause
+  Morphwheel", or "Resume Morphwheel" while paused (RD-59; a ticked "Pause" could be read either
+  way).
+- **No log folder here (RD-59):** it is a support item, and lives on Settings' About page.
+- **The last conversion, without the toast (RD-57; audit F5):** "Undo last conversion" and
+  "Show last result" sit at the top of the menu, which a keyboard and a screen reader can reach
+  (a toast can't be). They are enabled only while there is something to undo or to show: the
+  app says so through ``set_last_result``; D5 still decides what an undo may take.
+- **Signals out, nothing done here:** settings, help, the log folder, about, quit, the last
+  conversion's two items and the alert's details are the app's to act on. ``Trigger`` (a left
+  click, or Enter on a focused icon) shows the alerts if there are any, else asks for the
+  settings. ``DoubleClick`` is ignored: on Windows it follows a ``Trigger`` that already acted.
 - Every slot connected to a child object is a bound method or a signal, never a lambda that
   captures ``self`` (see ``toasts/manager.py``).
 - ``show()`` is always called: Qt's Windows backend adds the icon again by itself when Explorer
@@ -31,7 +37,6 @@ Rules:
 from __future__ import annotations
 
 import logging
-import math
 from collections.abc import Callable
 from enum import StrEnum
 
@@ -49,18 +54,16 @@ from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from morphwheel.i18n import translate
 from morphwheel.settings.model import TriggerKey
-from morphwheel.ui.icon import LIFT_DEG, Wedge, wedge_path
+from morphwheel.ui.icon import CUT_DEG, half_path, split_disc
 from morphwheel.ui.text import trigger_key_label
 from morphwheel.ui.theme import ThemeWatcher
 
 log = logging.getLogger("morphwheel.ui.tray")
 
 FRAMES = 8  # one turn in 45° steps (phase-3 §8)
-SLOTS = 4
-SLOT_R0 = 0.17  # of the size: the empty hub
-SLOT_R1 = 0.38  # the slots' outer edge
-LIFT_PX = 0.05  # how far the lifted slot stands out
-LIFT_GROW = 1.12  # and how much longer it is
+DISC_R = 0.40  # of the size: no plate here, so the disc is larger than in the app icon
+SLIDE = 0.09  # how far each half moves along the cut
+LOWER_ALPHA = 0.55  # the lower half, so the two read as two in one ink
 FRAME_MS = 125
 ALERT_COLOR = QColor("#C42B1C")  # phase-3 §7 critical, readable on both taskbars
 INK_ON_DARK = QColor("#FFFFFF")
@@ -82,39 +85,27 @@ def paint_wheel(
     """Draw one state of the icon into ``rect`` (device pixels). Pure: no Qt objects kept."""
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     ink = INK_ON_LIGHT if light else INK_ON_DARK
-    dim = QColor(ink)
-    dim.setAlphaF(DIM_ALPHA)
     size = min(rect.width(), rect.height())
     busy = state is TrayState.WORKING
-    base = dim if state in (TrayState.PAUSED, TrayState.WORKING) else ink
-    lifted = ink if state is not TrayState.PAUSED else dim  # working: the bright slot
+    quiet = state is TrayState.PAUSED or (busy and not motion)  # a mark sits on top: dim under it
     centre = QRectF(rect).center()
     turn = 45.0 * (frame % FRAMES) if busy and motion else 0.0  # clockwise
-    r0, r1 = size * SLOT_R0, size * SLOT_R1
-    step = 360 / SLOTS
-    span = step - max(16.0, math.degrees(1.2 / ((r0 + r1) / 2)))
+    upper, lower = split_disc(centre.x(), centre.y(), size * DISC_R, size * SLIDE, CUT_DEG - turn)
+    strong, weak = QColor(ink), QColor(ink)
+    strong.setAlphaF(DIM_ALPHA if quiet else 1.0)
+    weak.setAlphaF(DIM_ALPHA * LOWER_ALPHA if quiet else LOWER_ALPHA)
     painter.setPen(Qt.PenStyle.NoPen)
-    for i in range(SLOTS):  # the first one north-east, then clockwise
-        mid = LIFT_DEG - i * step - turn
-        if i == 0:
-            a = math.radians(mid)
-            off = size * LIFT_PX
-            cx, cy = centre.x() + off * math.cos(a), centre.y() - off * math.sin(a)
-            wedge = Wedge(cx, cy, r0, r1 * LIFT_GROW, mid - span / 2, span, 0.0)
-            painter.setBrush(lifted)
-        else:
-            wedge = Wedge(centre.x(), centre.y(), r0, r1, mid - span / 2, span, 0.0)
-            painter.setBrush(base)
-        painter.drawPath(wedge_path(wedge))
+    painter.setBrush(strong)
+    painter.drawPath(half_path(upper))
+    painter.setBrush(weak)
+    painter.drawPath(half_path(lower))
     if busy and not motion:  # a fixed dot (C7)
         r = size * 0.14
-        painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(ink)
         painter.drawEllipse(centre, r, r)
     if state is TrayState.PAUSED:  # ‖
         bar_w = max(1.0, size / 10)
         bar_h = size * 0.28
-        painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(ink)
         for dx in (-bar_w, bar_w * 0.5):
             painter.drawRect(
@@ -160,10 +151,12 @@ def tray_icon(
 class TrayIcon(QObject):
     pause_toggled = Signal(bool)  # the user asked; the settings store answers via set_paused
     settings_requested = Signal()
-    log_folder_requested = Signal()
     about_requested = Signal()
     quit_requested = Signal()
     update_requested = Signal()  # RD-43: the waiting update's menu item
+    help_requested = Signal()  # RD-57: the "How to use" window
+    undo_last_requested = Signal()  # RD-57: the last conversion, from the keyboard
+    show_last_requested = Signal()
     alert_clicked = Signal(str)  # the alerts' details, joined; the alerts are cleared
 
     def __init__(
@@ -185,13 +178,11 @@ class TrayIcon(QObject):
         self._painted: tuple[TrayState, int, bool, bool] | None = None  # what the icon shows
 
         self._menu = QMenu()  # kept: setContextMenu doesn't own it
+        self._paused = False
         self._pause_action = QAction(translate("Tray", "Pause Morphwheel"), self._menu)
-        self._pause_action.setCheckable(True)
-        self._pause_action.triggered.connect(self.pause_toggled)  # user clicks only
+        self._pause_action.triggered.connect(self._on_pause_clicked)  # user clicks only
         self._settings_action = QAction(translate("Tray", "Settings…"), self._menu)
         self._settings_action.triggered.connect(self.settings_requested)
-        self._log_action = QAction(translate("Tray", "Open log folder"), self._menu)
-        self._log_action.triggered.connect(self.log_folder_requested)
         self._about_action = QAction(translate("Tray", "About Morphwheel"), self._menu)
         self._about_action.triggered.connect(self.about_requested)
         self._quit_action = QAction(translate("Tray", "Quit"), self._menu)
@@ -199,10 +190,21 @@ class TrayIcon(QObject):
         self._update_action = QAction(self._menu)  # shown while an update waits (RD-43)
         self._update_action.triggered.connect(self.update_requested)
         self._update_action.setVisible(False)
+        self._undo_action = QAction(translate("Tray", "Undo last conversion"), self._menu)
+        self._undo_action.triggered.connect(self.undo_last_requested)
+        self._undo_action.setEnabled(False)
+        self._show_action = QAction(translate("Tray", "Show last result"), self._menu)
+        self._show_action.triggered.connect(self.show_last_requested)
+        self._show_action.setEnabled(False)
+        self._help_action = QAction(translate("Tray", "How to use"), self._menu)
+        self._help_action.triggered.connect(self.help_requested)
         self._menu.addAction(self._update_action)
+        self._menu.addAction(self._undo_action)
+        self._menu.addAction(self._show_action)
+        self._menu.addSeparator()
         self._menu.addAction(self._pause_action)
         self._menu.addAction(self._settings_action)
-        self._menu.addAction(self._log_action)
+        self._menu.addAction(self._help_action)
         self._menu.addSeparator()
         self._menu.addAction(self._about_action)
         self._menu.addAction(self._quit_action)
@@ -227,13 +229,13 @@ class TrayIcon(QObject):
             return TrayState.ALERT
         if self._working is not None:
             return TrayState.WORKING
-        if self._pause_action.isChecked():
+        if self._paused:
             return TrayState.PAUSED
         return TrayState.NORMAL
 
     @property
     def paused(self) -> bool:
-        return self._pause_action.isChecked()
+        return self._paused
 
     @property
     def alerts(self) -> tuple[str, ...]:
@@ -261,11 +263,10 @@ class TrayIcon(QObject):
 
     @property
     def actions(self) -> tuple[QAction, ...]:
-        """Pause, Settings, Open log folder, About, Quit (the separator left out)."""
+        """Pause or Resume, Settings, About, Quit."""
         return (
             self._pause_action,
             self._settings_action,
-            self._log_action,
             self._about_action,
             self._quit_action,
         )
@@ -295,9 +296,34 @@ class TrayIcon(QObject):
     def update_item(self) -> QAction:
         return self._update_action
 
+    @property
+    def help_item(self) -> QAction:
+        return self._help_action
+
+    @property
+    def undo_item(self) -> QAction:
+        return self._undo_action
+
+    @property
+    def show_item(self) -> QAction:
+        return self._show_action
+
+    def set_last_result(self, *, undo: bool, show: bool) -> None:
+        """Whether the last conversion can still be undone, and whether it left a file to show."""
+        self._undo_action.setEnabled(undo)
+        self._show_action.setEnabled(show)
+
     def set_paused(self, paused: bool) -> None:
-        self._pause_action.setChecked(paused)  # setChecked never fires ``triggered``: no loop
+        self._paused = paused
+        self._pause_action.setText(
+            translate("Tray", "Resume Morphwheel")
+            if paused
+            else translate("Tray", "Pause Morphwheel")
+        )
         self._refresh()
+
+    def _on_pause_clicked(self) -> None:
+        self.pause_toggled.emit(not self._paused)  # the store answers; nothing changes here
 
     def set_working(self, done: int, total: int) -> None:
         self._working = (done, total)
@@ -367,6 +393,6 @@ class TrayIcon(QObject):
                 .replace("%2", str(total))
             )
         if state is TrayState.PAUSED:
-            return translate("Tray", "Morphwheel — paused")
+            return translate("Tray", "Morphwheel is paused")
         key = trigger_key_label(self._trigger_key)
-        return translate("Tray", "Morphwheel — %1-drag to convert").replace("%1", key)
+        return translate("Tray", "Morphwheel: drag a file, then press %1").replace("%1", key)

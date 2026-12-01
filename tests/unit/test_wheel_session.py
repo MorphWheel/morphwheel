@@ -171,7 +171,8 @@ def test_drop_decides_on_the_more_state_the_user_saw() -> None:
 def test_more_without_plugins_never_opens() -> None:
     session = armed_session(BUILTIN_ONLY)
     view = session.on_pointer(polar(315, 80), 20 * MS)
-    assert (view.hub.kind, view.hub.reason) == (HubKind.DISABLED, Reason.NO_PLUGINS)
+    assert view.hover is None  # RD-56: no dead slot, it reads like a gap
+    assert view.hub.kind is HubKind.FILES
     assert session.tick(20 * MS + 10 * MORE_DWELL_NS).more_arc is None
     assert session.on_pointer(polar(315, 130), 30 * MS).more_arc is None
 
@@ -202,6 +203,8 @@ def test_hovering_an_empty_slot_reads_like_a_gap() -> None:
     assert not view.highlight_slot
     assert not view.accepts_drop
     assert session.decide_drop(polar(90, 80), 20 * MS) == Cancel(CancelReason.DISABLED)
-    # The More slot with no plugins is EMPTY too, but it carries a reason the hub shows (§2.3).
+    # The More slot with no plugins is such a slot too (RD-56).
     view = session.on_pointer(polar(315, 80), 30 * MS)
-    assert (view.hub.kind, view.hub.reason) == (HubKind.DISABLED, Reason.NO_PLUGINS)
+    assert view.hover is None
+    assert view.hub.kind is HubKind.FILES
+    assert session.decide_drop(polar(315, 80), 40 * MS) == Cancel(CancelReason.MORE_SLOT)

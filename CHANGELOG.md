@@ -9,6 +9,44 @@ section exists before its tag, headed `## [x.y.z] - Unreleased` until the releas
 
 ## [0.3.0] - Unreleased
 
+### Added
+
+- "How to use" in the tray menu and on Settings' About page: the gesture in three pictures, and
+  what to check when the wheel doesn't appear.
+- "Undo last conversion" and "Show last result" in the tray menu, so the last result can be
+  reached after its notification has gone, and from the keyboard.
+- A note at startup when Morphwheel is still paused, with a Resume button.
+- Undo asks first, inside the notification: "Move holiday.jpg to the Recycle Bin?" with
+  "Move to Recycle Bin" and "Keep it". Unanswered for ten seconds, nothing happens.
+- A ring around a notification's close button shows how long until it closes by itself.
+  It stops while the pointer is over the notification.
+
+### Changed
+
+- Notifications have a new look: sharper icons, the logo on notes from the app, and a coral
+  main button. They sink and fade as they leave, and the ones above glide into place.
+- Error notifications say more: each one ends with what to try next, and Details lists every
+  file's full path, the converter's own message and where the log is.
+- A new logo: a split disc on a coral tile, the same sharp drawing at every size. The tray icon
+  is drawn from the same shape.
+- Clearer wording throughout: one word for each thing, and every error says what to do next.
+- Settings says where new files are saved, how they are named and what Compress does. About
+  has an "Update now" button while an update waits, and the log folder.
+- In dialogs, Enter presses the button you tabbed to.
+- The tray menu's pause item reads "Pause Morphwheel" or "Resume Morphwheel". "Open log
+  folder" moved to Settings, About.
+- The installer has three pages and no licence or folder page, and carries the new logo.
+- The first-run note says the whole gesture and where the tray icon is. Its second button opens
+  "How to use".
+
+- The wheel has a new look. Slots stand out from the disc, and the slot under the pointer is
+  readable with any Windows accent colour.
+- A line under the wheel now says what a drop will do or why it can't: the file's name,
+  "Convert to JPG", "Already PNG", or the reason. The centre shows the format and the file count.
+- The file's own format is outlined, not greyed out.
+- The empty "More" slot is hidden until a plugin adds formats.
+- Text grows with the Large wheel.
+
 ### Removed
 
 - The choice of trigger key: the wheel now always opens with Shift. With Ctrl held, Esc is a

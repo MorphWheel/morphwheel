@@ -41,7 +41,9 @@ def test_the_elevated_box_offers_a_restart_and_a_quit(qtbot: QtBot) -> None:
 def test_the_details_window_shows_copies_and_hides(qtbot: QtBot) -> None:
     window = DetailsWindow()
     qtbot.addWidget(window)
-    window.show_text("C:\\x\\scan.tiff — The file couldn't be read.\nC:\\x\\b.png — x")
+    window.show_text(
+        "C:\\x\\scan.tiff — The file couldn't be read. Check that it opens.\nC:\\x\\b.png — x"
+    )
     assert window.isVisible()
     assert window.windowTitle() == "Details"
     assert window.text.isReadOnly()
@@ -184,3 +186,21 @@ def test_the_content_dialog_answers_esc_enter_and_close_like_a_message_box(qtbot
     box.close()  # the title bar's ✕
     assert clicked == ["Cancel", "Cancel", "Cancel"]  # Return is Cancel too: the default
     assert box.clickedButton() is box.escapeButton()
+
+
+def test_return_presses_the_button_that_has_the_focus(qtbot: QtBot) -> None:
+    """RD-59 (audit T2): the user tabbed to Install; Return used to press Cancel, the default."""
+    clicked: list[str] = []
+    box, install = consent_box(
+        "Install HEIC support?", "Install", lambda b: clicked.append(b.text())
+    )
+    qtbot.addWidget(box)
+    box.show()
+    qtbot.waitExposed(box)
+    install.setFocus()
+    QTest.keyClick(box, Qt.Key.Key_Return)
+    assert clicked == ["Install"]
+    box.show()
+    box.setFocus()  # no button has the focus: the default answers, and the default is Cancel
+    QTest.keyClick(box, Qt.Key.Key_Return)
+    assert clicked == ["Install", "Cancel"]

@@ -76,7 +76,7 @@ def test_batch_success_with_a_skip_and_a_fallback(tmp_path: Path) -> None:
     assert model.title == "2 files converted to JPG"
     assert model.body.splitlines() == [
         "1 skipped — already JPG",
-        "Saved to Downloads\\Morphwheel — the source folder is read-only",
+        "Saved to Downloads\\Morphwheel: the original's folder is read-only",
     ]
     assert [a.label for a in model.actions] == ["Show in folder", "Undo all"]
     assert model.actions[0].payload == tmp_path / "a.jpg"  # the first output
@@ -127,17 +127,26 @@ def test_partial_failed_and_nothing(tmp_path: Path) -> None:
     )
     assert partial.kind is ToastKind.WARNING
     assert partial.title == "3 of 4 converted"
-    assert partial.body == "scan.tiff — The file couldn't be read."
+    reason = "The file couldn't be read. It may be damaged: check that it opens."
+    assert partial.body == f"scan.tiff — {reason}"
     assert partial.duration_ms == ERROR_MS
     assert kinds(partial) == [ActionKind.DETAILS, ActionKind.SHOW_IN_FOLDER]
-    assert partial.actions[0].payload == f"{tmp_path / 'scan.tiff'} — The file couldn't be read."
+    # RD-60: Details adds what the body has no room for: the whole path, the error's code,
+    # what was made anyway, and where the log is.
+    details = str(partial.actions[0].payload).splitlines()
+    assert details[0] == "Converting to JPG"
+    assert f"{tmp_path / 'scan.tiff'} — {reason}" in details
+    assert "    Technical detail: unreadable" in details
+    assert "3 new files were made:" in details
+    assert str(tmp_path / "a.jpg") in details
+    assert details[-2:] == ["No original was changed.", "The log has more: Settings, About, Logs."]
     assert partial.actions[1].payload == tmp_path / "a.jpg"
     one = toast_for(
         JobResult("j", JPEG, (failed(0, tmp_path / "photo.heic", ErrorCode.ENGINE_MISSING),))
     )
     assert one.kind is ToastKind.ERROR
     assert one.title == "Couldn't convert photo.heic"
-    assert one.body == "HEIC support isn't installed."
+    assert one.body == "HEIC support isn't installed. Install it in Settings, under Conversion."
     assert kinds(one) == [ActionKind.DETAILS]
     many = toast_for(
         JobResult(
@@ -148,7 +157,7 @@ def test_partial_failed_and_nothing(tmp_path: Path) -> None:
     )
     assert many.title == "Couldn't convert 5 files"
     assert many.body.splitlines()[-1] == "and 2 more"
-    details = str(many.actions[0].payload).splitlines()
+    details = [line for line in str(many.actions[0].payload).splitlines() if " — " in line]
     assert len(details) == 5  # Details has every file; the body shows three
     assert details[4].startswith(str(tmp_path / "4.png"))
     nothing = toast_for(
@@ -174,10 +183,11 @@ def test_source_changed_is_critical_and_sticky(tmp_path: Path) -> None:
     assert model.kind is ToastKind.CRITICAL
     assert model.sticky
     assert model.duration_ms == STICKY
-    assert model.title == "Source file changed during conversion"
+    assert model.title == "The original changed during conversion"
     assert model.body.splitlines() == [
-        "photo.png — size or date differs.",
-        "This should never happen. Please report it. Nothing was written.",
+        "photo.png changed while it was being converted.",
+        "Nothing was written. A file that is still being saved or synced does this: "
+        "try again in a moment.",
     ]
     assert kinds(model) == [ActionKind.DETAILS, ActionKind.SHOW_IN_FOLDER]
     assert model.actions[1].payload == tmp_path / "photo.png"  # the changed source
@@ -211,11 +221,11 @@ def test_working_and_undo_models(tmp_path: Path) -> None:
         )
     )
     assert not_done.kind is ToastKind.WARNING
-    assert not_done.title == "Not undone"
+    assert not_done.title == "Partly undone"  # one file did go
     assert not_done.body.splitlines() == [
-        "b.jpg changed after conversion.",
+        "b.jpg changed after the conversion, so it was kept.",
         "c.jpg is no longer there.",
-        "d.jpg has no Recycle Bin here.",
+        "d.jpg is on a drive without a Recycle Bin, so it was kept.",
         "1 file moved to Recycle Bin",
     ]
     assert kinds(not_done) == [ActionKind.SHOW_IN_FOLDER]
@@ -382,16 +392,25 @@ def test_actions_reach_the_manager_signals_once(qtbot: QtBot, tmp_path: Path) ->
     assert manager.visible == ()  # a button acts once and dismisses the toast
     toast = manager.show(model, key="j")
     assert toast is not None
+    asked: list[str] = []
+    manager.undo_clicked.connect(asked.append)
+    toast.buttons[1].click()  # RD-60: Undo asks inside the toast; nothing is signalled yet
+    assert asked == []
+    assert toast.asking
+    assert manager.visible == (toast,)
     with qtbot.waitSignal(manager.undo_clicked, timeout=1000) as undo:
-        toast.buttons[1].click()
+        toast.confirm_buttons[0].click()
     assert undo.args == ["j"]
+    assert asked == ["j"]
+    assert manager.visible == ()
     error = manager.show(
         toast_for(JobResult("j", JPEG, (failed(0, tmp_path / "x.png", ErrorCode.TIMEOUT),)))
     )
     assert error is not None
     with qtbot.waitSignal(manager.details_clicked, timeout=1000) as details:
         error.buttons[0].click()
-    assert details.args[0].startswith(str(tmp_path / "x.png"))
+    assert f"{tmp_path / 'x.png'} — " in details.args[0]
+    assert "Technical detail: timeout" in details.args[0]
     manager.dismiss_all()
 
 
@@ -424,3 +443,62 @@ def test_a_removed_monitor_is_forgotten(qtbot: QtBot) -> None:
     assert manager._later["c"][1].screen is None
     assert toast.isVisible()
     manager.cancel("c")
+
+
+def test_undo_carries_its_question(tmp_path: Path) -> None:
+    """RD-60: the question names the one new file, or counts them; the original is never it."""
+    one = toast_for(JobResult("j", JPEG, (ok(0, tmp_path / "a.png", tmp_path / "a.jpg"),)))
+    confirm = one.actions[1].confirm
+    assert confirm is not None
+    assert confirm.title == "Move a.jpg to the Recycle Bin?"
+    assert confirm.body == "The original stays where it is."
+    assert (confirm.accept, confirm.cancel) == ("Move to Recycle Bin", "Keep it")
+    results = tuple(ok(i, tmp_path / f"{i}.png", tmp_path / f"{i}.jpg") for i in range(3))
+    many = toast_for(JobResult("j", JPEG, results))
+    confirm = many.actions[1].confirm
+    assert many.actions[1].label == "Undo all"
+    assert confirm is not None
+    assert confirm.title == "Move 3 new files to the Recycle Bin?"
+    assert confirm.body == "The originals stay where they are."
+    assert confirm.cancel == "Keep them"
+    assert all(a.confirm is None for a in one.actions if a.kind is not ActionKind.UNDO)
+
+
+def test_a_question_restacks_the_toasts_above_it(qtbot: QtBot, tmp_path: Path) -> None:
+    """RD-60: the asking toast grows upward from its own bottom edge, and the stack follows."""
+    manager = still()
+    above = manager.show(working_toast(3, "JPG"), key="w")
+    model = toast_for(JobResult("j", JPEG, (ok(0, tmp_path / "a.png", tmp_path / "a.jpg"),)))
+    toast = manager.show(model, key="j")
+    assert above is not None
+    assert toast is not None
+    bottom = toast.target.y() + toast.height()
+    gap = toast.target.y() - (above.target.y() + above.height())
+    toast.buttons[1].click()
+    assert toast.asking
+    assert toast.target.y() + toast.height() == bottom  # the bottom edge stays put
+    assert toast.target.y() - (above.target.y() + above.height()) == gap
+    toast.confirm_buttons[1].click()  # Keep it
+    assert not toast.asking
+    assert toast.target.y() + toast.height() == bottom
+    assert toast.counting_down
+    manager.dismiss_all()
+
+
+def test_every_failure_says_what_to_do_next() -> None:
+    """RD-59, RD-60: a reason is two parts, what happened and a next step."""
+    from morphwheel.ui.toasts.model import (
+        EngineFailure,
+        heic_failed_toast,
+        reason_text,
+        update_failed_toast,
+    )
+
+    for code in ErrorCode:
+        text = reason_text(code)
+        assert len(text.rstrip(".").split(". ")) >= 2 or ": " in text or ", so " in text, text
+        assert "source" not in text.lower()
+    for kind in ("network", "release", "integrity", "write"):
+        assert "try again" in update_failed_toast(kind).body.lower()
+    for failure in EngineFailure:
+        assert "try again" in heic_failed_toast(failure, "raw").body.lower()

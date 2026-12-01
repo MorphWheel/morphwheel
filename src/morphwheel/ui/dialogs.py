@@ -21,6 +21,8 @@ Rules:
   ``icon()`` keeps the kind for the code). It answers like ``QMessageBox`` in the calls used
   here (roles, the default and escape buttons, ``buttonClicked``, ``exec``), so the rules above
   hold unchanged: Esc and the close box click the escape button.
+- **Return presses the button that has the focus** (RD-59); the default button answers only
+  when the focus is on none of them. Cancel stays the default of the two consents.
 - Slots are bound methods or signals (see ``toasts/manager.py``); no lambda captures ``self``.
 - Plain text wherever a file name can appear. Every string goes through ``translate("Dialogs", …)``.
   This package imports no Win32 (P2): the app owns the restart and the download themselves.
@@ -246,9 +248,14 @@ class ContentDialog(QDialog):
         super().reject()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self._default is not None:
-            self._default.click()
-            return
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            # The button the user tabbed to answers, as in every Windows dialog (RD-59; the
+            # audit's T2): the default button answers only while no button has the focus.
+            focused = self.focusWidget()
+            chosen = focused if focused in self.buttons() else self._default
+            if isinstance(chosen, QPushButton):
+                chosen.click()
+                return
         super().keyPressEvent(event)
 
 
@@ -313,8 +320,7 @@ def explain_failed_restart() -> None:
     box.setInformativeText(
         translate(
             "Dialogs",
-            "Couldn't start a normal instance. Please quit and start Morphwheel from the Start "
-            "menu.",
+            "Morphwheel couldn't restart itself. Quit, then start it from the Start menu.",
         )
     )
     ok = box.addButton(translate("Dialogs", "OK"), Role.AcceptRole)
@@ -387,8 +393,9 @@ class HeicConsent(QObject):
         self.box.setInformativeText(
             translate(
                 "Dialogs",
-                "Morphwheel downloads %1 (%2) from PyPI and keeps it in your profile, for you "
-                "only. pillow-heif is open source under the GPLv2; Morphwheel itself stays MIT.",
+                "Morphwheel downloads %1 (%2) from PyPI, the Python package site, and keeps "
+                "it in your user folder. "
+                "It is separate open-source software under the GPLv2 license.",
             )
             .replace("%1", wheel_name)
             .replace("%2", human_size(size))

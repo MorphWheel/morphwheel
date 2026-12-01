@@ -140,7 +140,8 @@ def test_a_missing_engine_is_reported_for_that_reason_only(clock: Clock, qtbot: 
     w.show_at((1200, 800), T0)
     enter(w, mime("photo.heic"))
     assert reported == [True]
-    assert w.content().hub.top == "⊘ Not supported"
+    assert w.content().hub.top == "⊘"
+    assert w.content().caption == "Needs HEIC support"
     move(w, mime("photo.heic"), QPointF(100, 100))  # the same session: no repeat
     assert reported == [True]
     w.hide_wheel(HideReason.CANCELLED)
@@ -609,7 +610,8 @@ def test_hover_bulge_follows_highlight_not_the_region(window: WheelWindow, clock
     window.animate()
     assert window.frame.bulge[SlotPos.N] == 1.0
     content = window.content()
-    assert content.hub.top == "→ JPG"
+    assert content.hub.top == "JPG"
+    assert content.caption == "Convert to JPG"
     assert content.labels[SlotPos.N] == "JPG"
     assert content.labels[MORE_SLOT] == "More"
 
@@ -673,14 +675,15 @@ def test_hub_counts_read_as_proper_english(window: WheelWindow) -> None:
     enter(window, m)
     move(window, m, at_slot(window, SlotPos.N))  # JPG: b.jpg is skipped
     hub = window.content().hub
-    assert hub.top == "→ JPG"
-    assert hub.bottom == "3 files, 1 skipped"
+    assert (hub.top, hub.bottom) == ("JPG", "3 files")
+    assert window.content().caption == "Convert to JPG · 1 skipped"
     window.hide_wheel()
     window.show_at((0, 0), T0 + 1)
     single = mime("photo.png")
     enter(window, single)
     move(window, single, center(window) + QPointF(38, 0))  # the inner gap: the files line
-    assert window.content().hub == HubText("photo", "PNG · 1 file")  # RD-48: the name fits
+    assert window.content().hub == HubText("PNG", "1 file")  # RD-56: two short words
+    assert window.content().caption == "photo.png"  # the name, whole, under the wheel
 
 
 def test_a_live_accent_change_reaches_a_wheel_that_is_up(
@@ -726,17 +729,18 @@ def test_a_close_request_keeps_the_wheel_and_asks_the_app_to_quit(
 @pytest.mark.parametrize(
     ("name", "top", "bottom"),
     [
-        ("Dr. Smith report.png", "Dr. Smith report", "PNG · 1 file"),
-        ("Meeting 2026.11.29.jpg", "Meeting 2026.11.29", "JPG · 1 file"),
+        ("Dr. Smith report.png", "PNG", "1 file"),
+        ("Meeting 2026.11.29.jpg", "JPG", "1 file"),
     ],
 )
-def test_the_hub_splits_at_the_image_extension(
+def test_the_hub_names_the_format_and_the_caption_the_file(
     window: WheelWindow, name: str, top: str, bottom: str
 ) -> None:
     m = mime(name)
     enter(window, m)
     move(window, m, center(window) + QPointF(38, 0))
     assert window.content().hub == HubText(top, bottom)
+    assert window.content().caption == name  # dots and all (RD-56)
 
 
 def test_a_name_whose_format_is_unknown_keeps_its_dots(window: WheelWindow) -> None:
@@ -746,6 +750,30 @@ def test_a_name_whose_format_is_unknown_keeps_its_dots(window: WheelWindow) -> N
     from morphwheel.core.wheel_session import HubInfo, HubKind
 
     window._files = (FileInfo(Path("Dr. Smith report"), None),)
-    assert window._hub_text(HubInfo(HubKind.FILES, file_count=1)) == HubText(
-        "Dr. Smith report", "1 file"
-    )
+    info = HubInfo(HubKind.FILES, file_count=1)
+    assert window._hub_text(info) == HubText("1 file")
+    assert window._caption_text(info) == "Dr. Smith report"
+
+
+def test_the_caption_says_what_a_drop_does_or_why_it_cant(window: WheelWindow) -> None:
+    """RD-56 (audit W1): each sentence whole, where the hub showed "No…rted" and "→ C…ess"."""
+    from morphwheel.core.wheel_session import HubInfo, HubKind
+
+    m = mime("photo.png")
+    enter(window, m)
+    move(window, m, at_slot(window, SlotPos.NE))  # PNG onto a PNG
+    assert window.content().caption == "Already PNG"
+    assert window.content().hub == HubText("PNG", "1 file")
+    move(window, m, at_slot(window, SlotPos.S))
+    assert window.content().caption == "Compress"
+    assert window.content().hub.top == "Compress"
+    move(window, m, center(window))
+    assert window.content().caption == "Drop here to cancel"
+    assert window._caption_text(HubInfo(HubKind.GAVE_UP)) == "Can't read this drag"
+    assert window._caption_text(HubInfo(HubKind.WAITING)) == ""
+    window.hide_wheel()
+    window.show_at((0, 0), T0 + 1)
+    bad = mime("notes.docx")
+    enter(window, bad)
+    assert window.content().hub == HubText("⊘")
+    assert window.content().caption == "Unknown format"

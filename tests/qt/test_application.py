@@ -35,10 +35,17 @@ from morphwheel.app.application import (
     motion_switch,
     parse_args,
 )
-from morphwheel.core.catalog import MORE_SLOT, SLOT_ORDER, Reason
+from morphwheel.core.catalog import MORE_SLOT, SLOT_ORDER, SlotStatus
 from morphwheel.core.errors import ErrorCode
 from morphwheel.core.formats import FileInfo, FormatId, Sniff
-from morphwheel.core.jobs import DropRequest, JobOutcome, JobResult, TaskResult, TaskStatus
+from morphwheel.core.jobs import (
+    CreatedFile,
+    DropRequest,
+    JobOutcome,
+    JobResult,
+    TaskResult,
+    TaskStatus,
+)
 from morphwheel.engine import engines
 from morphwheel.i18n import translate
 from morphwheel.platform import autostart, system
@@ -203,6 +210,8 @@ def test_a_drop_converts_toasts_and_registers_undo(
     assert toast.model.title == "Converted to JPG"
     assert toast.model.body.startswith("photo.jpg · ")
     assert app.undo.can_undo(result.job_id)
+    assert app.tray.undo_item.isEnabled()
+    assert app.tray.show_item.isEnabled()
     assert app.dispatcher.active_jobs == 0
     assert app.toasts.pending == ()  # the single-file "working" toast was cancelled by the result
 
@@ -216,12 +225,19 @@ def test_a_drop_converts_toasts_and_registers_undo(
 
     app.undo.recycle = fake_recycle
     assert [a.label for a in toast.model.actions] == ["Show in folder", "Undo"]
-    toast.buttons[1].click()
+    toast.buttons[1].click()  # RD-60: Undo asks first, inside the toast
+    assert recycled == []
+    assert toast.asking
+    assert toast.model.actions[1].confirm is not None
+    assert toast.model.actions[1].confirm.title == "Move photo.jpg to the Recycle Bin?"
+    toast.confirm_buttons[0].click()
     assert recycled == [out]
     assert sorted(p.name for p in folder.iterdir()) == ["photo.png"]
     assert len(app.toasts.visible) == 1
     assert app.toasts.visible[0].model.title == "Moved to Recycle Bin"
     assert not app.undo.can_undo(result.job_id)
+    assert not app.tray.undo_item.isEnabled()  # RD-57: the tray's items follow the toast's undo
+    assert not app.tray.show_item.isEnabled()
 
 
 def test_settings_reach_their_owners_at_start_and_on_change(app_paths_tmp: AppPaths) -> None:
@@ -286,7 +302,7 @@ def test_the_tray_follows_the_settings_the_jobs_and_the_alerts(
     """Phase-3 §6.1 wired: pause through the store, the working badge, the alert, the menu."""
     tray = app.tray
     assert tray.state is TrayState.NORMAL
-    assert tray.tooltip == "Morphwheel — Shift-drag to convert"
+    assert tray.tooltip == "Morphwheel: drag a file, then press Shift"
 
     tray.pause_toggled.emit(True)  # the menu's Pause: the store, then the controller and the tray
     assert app.controller.paused
@@ -323,7 +339,9 @@ def test_the_tray_follows_the_settings_the_jobs_and_the_alerts(
     assert str(src) in details.text.toPlainText()
     details.hide()
 
-    tray.log_folder_requested.emit()
+    app.show_settings("about")  # RD-59: the log folder moved from the tray to About
+    assert app.settings_window is not None
+    app.settings_window.log_folder_button.click()
     assert opened_folders == [app.paths.logs_dir]
 
 
@@ -383,7 +401,7 @@ def test_got_it_is_remembered_and_quitting_is_not(
 ) -> None:
     first = first_run()
     assert _bubble(first)[0].model.body.startswith(
-        "Drag an image in File Explorer, then press Shift."
+        "Start dragging an image in File Explorer, press Shift, and drop it on a format."
     )
     first.stop()  # quit with the bubble up: not an acknowledgement
     assert not _done_on_disk(app_paths_tmp)
@@ -399,17 +417,132 @@ def test_got_it_is_remembered_and_quitting_is_not(
     assert third.toasts.pending == ()  # never again
 
 
-def test_the_settings_button_opens_the_window_and_acknowledges(
+def test_the_how_to_use_button_opens_the_window_and_acknowledges(
     first_run: FirstRun, app_paths_tmp: AppPaths
 ) -> None:
     application = first_run()
-    _bubble(application)[0].buttons[1].click()  # Settings
-    window = application.settings_window
+    _bubble(application)[0].buttons[1].click()  # How to use (RD-57)
+    window = application.help_window
     assert window is not None
     assert window.isVisible()
-    assert window.page == "general"
+    assert application.settings_window is None  # the bubble no longer opens the settings
     assert _bubble(application) == []
     assert _done_on_disk(app_paths_tmp)
+    application.stop()
+    assert not window.isVisible()
+
+
+def test_help_opens_from_the_tray_and_settings_but_never_during_a_drag(app: Application) -> None:
+    app.window.show()  # a drag: activating a window would end it (C1)
+    app.tray.help_requested.emit()
+    assert app.help_window is None
+    app.window.hide()
+    app.tray.help_requested.emit()
+    first = app.help_window
+    assert first is not None
+    assert first.isVisible()
+    first.hide()
+    app.show_settings("about")
+    assert app.settings_window is not None
+    app.settings_window.help_button.click()
+    assert app.help_window is first  # one window, reused
+    assert first.isVisible()
+
+
+def test_a_paused_start_says_so_and_resume_ends_it(
+    make_app: MakeApp,
+    app_paths_tmp: AppPaths,
+    monkeypatch: pytest.MonkeyPatch,
+    qtbot: QtBot,
+) -> None:
+    """RD-57 (audit F3): Pause survives a restart, and nothing said why the wheel never came."""
+    monkeypatch.setattr(application_module, "ONBOARDING_DELAY_MS", 10)
+    quiet = make_app()
+    quiet._schedule_paused_note()
+    assert quiet.toasts.pending == ()  # not paused: nothing to say
+
+    save_settings(app_paths_tmp.settings_file, Settings(onboarding_done=True, paused=True))
+    application = make_app()
+    application._schedule_paused_note()
+    assert application.toasts.pending == ("paused",)
+
+    def note() -> list[ToastWidget]:
+        return [t for t in application.toasts.visible if t.key == "paused"]
+
+    qtbot.waitUntil(lambda: len(note()) == 1, timeout=3000)
+    assert note()[0].model.title == "Morphwheel is paused"
+    note()[0].buttons[0].click()  # Resume
+    assert not application.settings_store.settings.paused
+    assert not application.controller.paused
+    assert application.tray.state is TrayState.NORMAL
+    assert note() == []
+
+    again = make_app("off")
+    again.settings_store.update(paused=True)
+    again._schedule_paused_note()
+    again.tray.pause_toggled.emit(False)  # resumed from the tray before the note showed
+    assert again.toasts.pending == ()
+
+
+def test_the_tray_undoes_and_shows_the_last_conversion(
+    app: Application, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RD-57 (audit F5): the toast's two buttons, reachable after the toast is gone."""
+    tray = app.tray
+    target = app.catalog.target("jpeg")
+    assert target is not None
+    assert not tray.undo_item.isEnabled()
+    app._on_job_finished(JobResult("none", target, ()))  # nothing created: nothing to offer
+    assert not tray.undo_item.isEnabled()
+    assert not tray.show_item.isEnabled()
+
+    def finished(job_id: str, *names: str) -> list[Path]:
+        results = []
+        paths = []
+        for i, name in enumerate(names):
+            out = tmp_path / name
+            out.write_bytes(b"x" * (i + 1))
+            st = out.stat()
+            created = CreatedFile(out, st.st_size, st.st_mtime_ns, tmp_path / "src.png", st.st_ino)
+            results.append(TaskResult(job_id, i, created.source, TaskStatus.OK, output=created))
+            paths.append(out)
+        app._on_job_finished(JobResult(job_id, target, tuple(results)))
+        return paths
+
+    shown: list[Path] = []
+    monkeypatch.setattr(
+        application_module.shell, "reveal_in_explorer", lambda p: shown.append(p) or True
+    )
+    recycled: list[Path] = []
+
+    def fake_recycle(path: Path) -> bool:  # never the user's real Recycle Bin in a test
+        recycled.append(path)
+        path.unlink()
+        return True
+
+    app.undo.recycle = fake_recycle
+    finished("old", "old.jpg")
+    (a, b) = finished("new", "a.jpg", "b.jpg")
+    assert tray.undo_item.isEnabled()
+    assert tray.show_item.isEnabled()
+    tray.show_item.trigger()
+    assert shown == [a]  # the last job's first file
+    b.write_bytes(b"changed by the user")  # D5: no longer what the app wrote
+    tray.undo_item.trigger()
+    assert recycled == [a]  # the last job only, and only what is unchanged
+    assert (tmp_path / "old.jpg").is_file()
+    assert not tray.undo_item.isEnabled()  # an undo is one shot
+    assert tray.show_item.isEnabled()  # what wasn't undone can still be shown
+    tray.show_item.trigger()
+    assert shown == [a, b]
+
+    (c,) = finished("whole", "c.jpg")
+    tray.undo_item.trigger()
+    assert recycled == [a, c]
+    assert not tray.undo_item.isEnabled()
+    assert not tray.show_item.isEnabled()  # nothing left
+    tray.undo_item.trigger()  # a stale ask does nothing
+    assert recycled == [a, c]
 
 
 def test_opening_the_settings_from_the_tray_acknowledges_too(
@@ -510,7 +643,7 @@ def test_details_opens_a_window_that_blocks_nothing(app: Application, qtbot: QtB
     window is a plain non-modal window (RD-17(g) closed by file 6)."""
     toast = app.toasts.show(ToastModel(ToastKind.ERROR, "e", "", 60_000))
     assert toast is not None
-    app._on_details("scan.tiff — The file couldn't be read.")
+    app._on_details("scan.tiff — The file couldn't be read. Check that it opens.")
     details = app._details
     assert details is not None
     assert details.isVisible()
@@ -750,7 +883,7 @@ def test_a_bad_download_installs_nothing_and_says_why(
     assert failed.model.kind is ToastKind.ERROR
     assert failed.model.title == "Couldn't install HEIC support"
     assert failed.model.body == (
-        "The download didn't match the expected file. Nothing was installed."
+        "The download didn't match the expected file, so nothing was installed. Try again later."
     )
     assert "pinned hash" in str(failed.model.actions[0].payload)  # the raw reason, in Details
     assert FormatId.HEIC in app.missing_engines
@@ -970,7 +1103,7 @@ def test_plugins_are_disabled_until_enabled_and_a_change_reaches_the_wheel_and_t
     assert [e.id for e in app.registry.third_party] == ["test.crash", "test.echo"]
     assert not any(e.enabled for e in app.registry.third_party)
     png = FileInfo.from_path(Path("x.png")).with_sniff(Sniff(FormatId.PNG, False))
-    assert app.catalog.plan([png]).slots[MORE_SLOT].reason is Reason.NO_PLUGINS
+    assert app.catalog.plan([png]).slots[MORE_SLOT].status is SlotStatus.EMPTY  # none enabled
     assert app.catalog.target("test.echo:copy") is None
 
     calls: list[list[str]] = []
@@ -1066,7 +1199,7 @@ def test_the_plugins_page_and_the_trust_prompt_drive_the_registry(
     assert app_paths_tmp.plugins_dir.is_dir()
     assert opened_folders == [app_paths_tmp.plugins_dir]
 
-    # A plugin copied in later shows up on Rescan, disabled.
+    # A plugin copied in later shows up on Refresh list, disabled.
     install_fixture(app_paths_tmp, "crash")
     window.rescan.click()
     assert window.plugin_rows() == (("test.crash", False),)

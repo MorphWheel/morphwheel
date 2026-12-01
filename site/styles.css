@@ -6,13 +6,13 @@
    page where a browser lacks the feature (scroll-driven animations, interpolate-size). */
 
 :root {
-  --bg: #0c0c0d;
+  --bg: #141211;
   --text: #ededed;
   --muted: #8f8f94;
-  --line: #222225;
-  --accent: #0078d4;
-  --accent-text: #fff;
-  --accent-soft: #4cc2ff; /* icons on the dark background */
+  --line: #2a2725;
+  --accent: #ff5533; /* the mark's coral (RD-58) */
+  --accent-text: #2a0c06; /* dark on coral: 5.6:1 (white is 3.1:1) */
+  --accent-soft: #ff7a5c; /* icons and links on the dark background */
   --header-h: 64px;
   --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
   --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
@@ -38,8 +38,7 @@
     --text: #18181a;
     --muted: #6b6b70;
     --line: #e6e6e3;
-    --accent: #0067c0;
-    --accent-soft: #0067c0;
+    --accent-soft: #c2371a; /* coral darkened to 4.9:1 on the light background */
 
     --desk: #e9ecef;
     --win: #f9f9f9;
@@ -219,9 +218,44 @@ code {
 
 /* ------------------------------------------------------------------ hero */
 
+/* The hero and the demo share the first screen (S14): stacked and centred on a narrow screen,
+   side by side from 1100 px, so the wheel is visible without scrolling. */
+.lead {
+  width: min(1080px, 100% - 3rem);
+  margin-inline: auto;
+}
+
 .hero {
-  padding: clamp(4rem, 10vw, 7.5rem) 0 clamp(2.5rem, 5vw, 3.5rem);
+  padding: clamp(3rem, 8vw, 5.5rem) 0 clamp(2rem, 4vw, 3rem);
   text-align: center;
+}
+
+@media (min-width: 1100px) {
+  .lead {
+    display: grid;
+    grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+    gap: 3.5rem;
+    align-items: center;
+    width: min(1320px, 100% - 4rem);
+    padding-top: 2.5rem;
+  }
+
+  .lead .hero {
+    padding: 0 0 4rem;
+    text-align: start;
+  }
+
+  .lead h1 {
+    font-size: clamp(3.6rem, 5.2vw, 4.8rem);
+  }
+
+  .lead .lede {
+    margin-inline: 0;
+  }
+
+  .lead .actions {
+    justify-content: flex-start;
+  }
 }
 
 h1 {
@@ -268,6 +302,21 @@ h1 {
   filter: brightness(0.96);
   transform: translateY(0) scale(0.98);
   box-shadow: none;
+}
+
+.button.big {
+  padding: 0.95rem 1.8rem;
+  font-size: 1.08rem;
+  border-radius: 10px;
+}
+
+.meta.version {
+  margin-top: 1rem;
+  color: var(--text);
+}
+
+.meta.alt {
+  margin-top: 0.35rem;
 }
 
 .link {
@@ -525,7 +574,7 @@ h1 {
   height: 100%;
 }
 
-/* The toast: 360 by 112, bottom right */
+/* The toast: 360 by 124, bottom right */
 .toast {
   position: absolute;
   right: calc(var(--u) * 24);
@@ -807,6 +856,25 @@ h1 {
   font-size: 1em;
 }
 
+/* ------------------------------------------------------------------ what is next */
+
+.next {
+  padding: clamp(2.5rem, 6vw, 4rem) 0;
+  border-top: 1px solid var(--line);
+}
+
+.next h2 {
+  font-size: clamp(1.5rem, 3.2vw, 2rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.next p {
+  max-width: 38rem;
+  margin-top: 0.6rem;
+  color: var(--muted);
+}
+
 /* ------------------------------------------------------------------ install */
 
 .install {
@@ -818,6 +886,53 @@ h1 {
   font-size: clamp(1.8rem, 4vw, 2.6rem);
   font-weight: 700;
   letter-spacing: -0.03em;
+}
+
+/* Three steps, for someone who has never used GitHub (S14). */
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.2rem;
+  margin: 1.8rem 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.steps li {
+  counter-increment: step;
+  padding: 1.3rem 1.4rem 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.steps li::before {
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.steps h3 {
+  margin: 0.9rem 0 0.3rem;
+  font-size: 1.1rem;
+}
+
+.steps p {
+  color: var(--muted);
+}
+
+.steps .button {
+  margin-top: 1rem;
+}
+
+.install .note a {
+  color: var(--text);
 }
 
 .install-row {
@@ -1003,6 +1118,10 @@ h1 {
   .facts {
     grid-template-columns: 1fr 1fr;
   }
+
+  .steps {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 560px) {
@@ -1018,8 +1137,36 @@ h1 {
     grid-template-columns: 1fr;
   }
 
-  .demo-wrap {
+  .lead {
     width: calc(100% - 1rem);
+  }
+
+  .lead .hero {
+    padding-inline: 0.75rem;
+  }
+
+  /* A phone shows the middle of the stage, 1.4 times larger, so the wheel isn't a thumbnail
+     (audit S2). The frame moves to the clipping box; the toast moves into view. */
+  .demo {
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+  }
+
+  .stage {
+    --u: calc(140cqw / 1000);
+    width: 140%;
+    margin-inline-start: -26%;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .toast {
+    right: calc(var(--u) * 150);
+  }
+
+  .key {
+    left: calc(var(--u) * 200);
   }
 
   .captions {

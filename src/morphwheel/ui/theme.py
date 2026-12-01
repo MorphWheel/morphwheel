@@ -59,6 +59,7 @@ class Palette:
     outline: QColor  # slot borders
     outline_surface: QColor  # the ring around the disc, and the halo edge line (U1)
     accent: QColor
+    accent_fill: QColor  # the hovered slot: the accent, shifted until its label reads at 4.5:1
     critical: QColor
     critical_bg: QColor
     success: QColor
@@ -207,8 +208,8 @@ def text_on(color: QColor) -> QColor:
 def _dark_palette(accent_base: QColor) -> Palette:
     accent = accent_for(Scheme.DARK, accent_base)
     return Palette(
-        disc=QColor("#EB202020"),  # 92 % (U5)
-        surface=QColor("#2C2C2C"),
+        disc=QColor("#EB161616"),  # 92 % (U5); darker than a slot, so the slots separate (S9)
+        surface=QColor("#333333"),
         text=QColor("#FFFFFF"),
         text_secondary=QColor("#C5FFFFFF"),
         text_disabled=QColor("#5DFFFFFF"),
@@ -216,6 +217,7 @@ def _dark_palette(accent_base: QColor) -> Palette:
         outline=QColor("#12FFFFFF"),
         outline_surface=QColor("#66757575"),
         accent=accent,
+        accent_fill=readable_fill(accent, text_on(accent), Scheme.DARK),
         critical=QColor("#FF99A4"),
         critical_bg=QColor("#442726"),
         success=QColor("#6CCB5F"),
@@ -228,7 +230,7 @@ def _dark_palette(accent_base: QColor) -> Palette:
 def _light_palette(accent_base: QColor) -> Palette:
     accent = accent_for(Scheme.LIGHT, accent_base)
     return Palette(
-        disc=QColor("#EBF3F3F3"),  # 92 % (U5)
+        disc=QColor("#EBDCE0E6"),  # 92 % (U5); tinted, so the white slots separate (S9)
         surface=QColor("#FFFFFF"),
         text=QColor("#E4000000"),
         text_secondary=QColor("#9E000000"),
@@ -237,6 +239,7 @@ def _light_palette(accent_base: QColor) -> Palette:
         outline=QColor("#0F000000"),
         outline_surface=QColor("#66757575"),
         accent=accent,
+        accent_fill=readable_fill(accent, text_on(accent), Scheme.LIGHT),
         critical=QColor("#C42B1C"),
         critical_bg=QColor("#FDE7E9"),
         success=QColor("#0F7B0F"),
@@ -264,6 +267,7 @@ def _high_contrast_palette(system: QPalette) -> Palette:
         outline=text,
         outline_surface=text,
         accent=highlight,
+        accent_fill=highlight,
         critical=text,
         critical_bg=window,
         success=text,

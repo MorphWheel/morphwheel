@@ -1,15 +1,19 @@
-"""The app icon: a dark wheel with one slot lifted out in the accent (RD-49, replacing RD-29's).
+"""The app icon: a split disc on a coral plate (RD-58, replacing RD-49's lifted slot).
 
-The mark is the product's own moment: the wheel is up and one slot stands proud, the way the
-hovered slot does under the pointer. Eight light slots on a dark disc, the north-east one lifted
-outward in a cyan-to-violet gradient, a white hub. At taskbar sizes (24 px and under) eight slots
-blur together, so the mark draws four larger ones, the lifted slot still north-east.
+The mark is one thing becoming another: a disc cut in two along its north-east diagonal, the
+halves slid apart along the cut, the upper one white and the lower one dark, on a rounded coral
+plate. Flat colours, no gradient, no shadow: it is the same drawing at 16 px and at 256 px, and
+the plate holds it on a dark taskbar and on a light one.
 
-One geometry for three outputs: ``app_icon()`` paints it at any size for the windows' title bars
-and the taskbar (a ``QIconEngine``, so no image-format plugin is needed, as the tray does);
-``tools/make_icon.py`` renders the same painter into ``assets/icon/morphwheel.ico`` for the
-executables and the installer, and writes the SVG master from the same geometry (``mark``).
-Fixed colours, unlike the tray: an icon can't follow the system.
+One geometry (``mark``) for every output: ``app_icon()`` paints it at any size for the windows'
+title bars and the taskbar (a ``QIconEngine``, so no image-format plugin is needed, as the tray
+does); ``tools/make_icon.py`` renders the same painter into ``assets/icon/morphwheel.ico`` for
+the executables and the installer, and writes the SVG master from the same numbers; the tray
+draws the two halves in one ink, without the plate (``ui/tray.py``). Fixed colours, unlike the
+tray: an icon can't follow the system.
+
+``Wedge`` and ``wedge_path`` are the product wheel's slot shape, kept here for the drawings that
+show the wheel itself (the help window's third step).
 """
 
 from __future__ import annotations
@@ -18,31 +22,17 @@ import math
 from dataclasses import dataclass
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
-from PySide6.QtGui import (
-    QBrush,
-    QColor,
-    QIcon,
-    QIconEngine,
-    QLinearGradient,
-    QPainter,
-    QPainterPath,
-    QPen,
-    QPixmap,
-    QRadialGradient,
-)
+from PySide6.QtGui import QColor, QIcon, QIconEngine, QPainter, QPainterPath, QPixmap
 
-DISC_TOP = "#30323B"  # the disc's gradient, lit from above
-DISC_BOTTOM = "#15161A"
-SLOT = "#ECEEF5"
-ACCENT_FROM = "#4CC2FF"  # phase-3 §7's accent, into violet
-ACCENT_TO = "#7A5CFF"
-HUB = "#FFFFFF"
-RIM = (255, 255, 255, 28)  # a hairline that holds the disc on a dark background
-SHADOW_ALPHA = 90
+PLATE = "#FF5533"  # coral
+UPPER = "#FFFFFF"  # the half that slid north-east
+LOWER = "#3A120A"  # the half that slid south-west
 
-SMALL_UP_TO = 24  # four slots at and under this size, eight above; the four-slot disc nearly
-# fills the frame, the eight-slot one leaves room for the lifted slot (it stays inside)
-LIFT_DEG = 45.0  # the lifted slot's centre: north-east
+CUT_DEG = 45.0  # the cut runs south-west to north-east
+PLATE_INSET = 0.03  # of the size: air around the plate
+PLATE_RADIUS = 0.22
+DISC_R = 0.30
+SLIDE = 0.075  # how far each half moves along the cut
 
 
 @dataclass(frozen=True)
@@ -65,59 +55,8 @@ class Wedge:
         return self.r0 + k, self.r1 - k, self.start_deg + da, self.span_deg - 2 * da
 
 
-@dataclass(frozen=True)
-class Mark:
-    """The mark's geometry at one size, in pixels of a ``size`` square."""
-
-    size: int
-    disc_r: float
-    hub_r: float
-    slots: tuple[Wedge, ...]  # the light ones
-    lifted: Wedge
-    shadow: bool  # a soft shadow and the rim, at 48 px and over
-
-    @property
-    def centre(self) -> float:
-        return self.size / 2
-
-
-def mark(size: int) -> Mark:
-    """The geometry for ``size``: the one place the design's numbers live."""
-    s = float(size)
-    small = size <= SMALL_UP_TO
-    disc = s * (0.47 if small else 0.43)
-    count = 4 if small else 8
-    step = 360 / count
-    r0 = disc * (0.36 if small else 0.33)
-    r1 = disc * (0.84 if small else 0.82)
-    gap = max(16.0 if small else 7.0, math.degrees(1.2 / ((r0 + r1) / 2)))
-    span = step - gap
-    k = min(s * 0.035, (r1 - r0) * 0.35) if size >= 32 else 0.0
-    c = s / 2
-    first = LIFT_DEG if small else 90.0  # slot 0's centre; then clockwise
-    centres = [first - i * step for i in range(count)]
-    slots = tuple(Wedge(c, c, r0, r1, a - span / 2, span, k) for a in centres if not _is_lift(a))
-    off = disc * (0.1 if small else 0.14)
-    lift = math.radians(LIFT_DEG)
-    lifted = Wedge(
-        c + off * math.cos(lift),
-        c - off * math.sin(lift),
-        r0,
-        r1 * (1.12 if small else 1.18),
-        LIFT_DEG - span / 2,
-        span,
-        k,
-    )
-    return Mark(size, disc, disc * (0.2 if small else 0.15), slots, lifted, size >= 48)
-
-
-def _is_lift(angle_deg: float) -> bool:
-    return abs(((angle_deg - LIFT_DEG) + 180) % 360 - 180) < 1e-6
-
-
-# --------------------------------------------------------------------------- painting
 def wedge_path(w: Wedge) -> QPainterPath:
-    """The wedge's outline (inset by its rounding; the tray draws it sharp, as is)."""
+    """The wedge's outline (inset by its rounding)."""
     r0, r1, start, span = w.inset()
     path = QPainterPath()
     outer = QRectF(w.cx - r1, w.cy - r1, 2 * r1, 2 * r1)
@@ -129,30 +68,61 @@ def wedge_path(w: Wedge) -> QPainterPath:
     return path
 
 
-def _fill_wedge(painter: QPainter, w: Wedge, brush: QBrush) -> None:
-    if w.round_px > 0:
-        pen = QPen(brush, w.round_px)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-    else:
-        painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(brush)
-    painter.drawPath(wedge_path(w))
+# --------------------------------------------------------------------------- the mark
+@dataclass(frozen=True)
+class Half:
+    """Half a disc: its circle's centre, its radius, and the direction its round side faces
+    (Qt degrees). Its straight side is the cut."""
+
+    cx: float
+    cy: float
+    r: float
+    faces_deg: float
 
 
-def _accent_line(m: Mark) -> tuple[float, float, float, float]:
-    """The lifted slot's gradient, from its inner-left to its outer-right."""
-    w = m.lifted
-    return (w.cx - w.r1 * 0.2, w.cy + w.r1 * 0.3, w.cx + w.r1, w.cy - w.r1)
+@dataclass(frozen=True)
+class Mark:
+    """The mark's geometry at one size, in pixels of a ``size`` square."""
+
+    size: int
+    plate: tuple[float, float, float]  # inset, side, corner radius
+    upper: Half
+    lower: Half
+
+    @property
+    def centre(self) -> float:
+        return self.size / 2
 
 
-def _shadow_geometry(m: Mark) -> tuple[float, float, float, float]:
-    """(cx, cy, radius, where the fade starts as a fraction of the radius)."""
-    reach = m.size * 0.045
-    radius = m.disc_r + reach
-    return m.centre, m.centre + m.size * 0.022, radius, 0.98 * m.disc_r / radius
+def split_disc(cx: float, cy: float, r: float, slide: float, cut_deg: float) -> tuple[Half, Half]:
+    """A disc at (``cx``, ``cy``) cut along ``cut_deg``, each half moved ``slide`` along the cut:
+    the upper one forward, the lower one back. The tray turns ``cut_deg`` while it works."""
+    a = math.radians(cut_deg)
+    dx, dy = slide * math.cos(a), -slide * math.sin(a)
+    return (
+        Half(cx + dx, cy + dy, r, cut_deg + 90.0),
+        Half(cx - dx, cy - dy, r, cut_deg - 90.0),
+    )
 
 
+def mark(size: int) -> Mark:
+    """The geometry for ``size``: the one place the design's numbers live."""
+    s = float(size)
+    upper, lower = split_disc(s / 2, s / 2, s * DISC_R, s * SLIDE, CUT_DEG)
+    inset = s * PLATE_INSET
+    return Mark(size, (inset, s - 2 * inset, s * PLATE_RADIUS), upper, lower)
+
+
+def half_path(h: Half) -> QPainterPath:
+    path = QPainterPath()
+    rect = QRectF(h.cx - h.r, h.cy - h.r, 2 * h.r, 2 * h.r)
+    path.arcMoveTo(rect, h.faces_deg - 90.0)
+    path.arcTo(rect, h.faces_deg - 90.0, 180.0)
+    path.closeSubpath()
+    return path
+
+
+# --------------------------------------------------------------------------- painting
 def paint_app_icon(painter: QPainter, rect: QRect) -> None:
     """Draw the mark into ``rect`` (device pixels). Pure: no Qt objects kept."""
     size = min(rect.width(), rect.height())
@@ -160,35 +130,14 @@ def paint_app_icon(painter: QPainter, rect: QRect) -> None:
     painter.save()
     painter.translate(rect.x() + (rect.width() - size) / 2, rect.y() + (rect.height() - size) / 2)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    c = QPointF(m.centre, m.centre)
     painter.setPen(Qt.PenStyle.NoPen)
-    if m.shadow:  # under the disc, which is opaque: it shows only outside
-        sx, sy, sr, fade = _shadow_geometry(m)
-        glow = QRadialGradient(QPointF(sx, sy), sr)
-        glow.setColorAt(fade, QColor(0, 0, 0, SHADOW_ALPHA))
-        glow.setColorAt(1.0, QColor(0, 0, 0, 0))
-        painter.setBrush(QBrush(glow))
-        painter.drawEllipse(QPointF(sx, sy), sr, sr)
-    base = QLinearGradient(0, m.centre - m.disc_r, 0, m.centre + m.disc_r)
-    base.setColorAt(0, QColor(DISC_TOP))
-    base.setColorAt(1, QColor(DISC_BOTTOM))
-    painter.setBrush(QBrush(base))
-    painter.drawEllipse(c, m.disc_r, m.disc_r)
-    if m.shadow:
-        width = max(1.0, size * 0.006)
-        painter.setPen(QPen(QColor(*RIM), width))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawEllipse(c, m.disc_r - width / 2, m.disc_r - width / 2)
-    slot = QBrush(QColor(SLOT))
-    for w in m.slots:
-        _fill_wedge(painter, w, slot)
-    accent = QLinearGradient(*_accent_line(m))
-    accent.setColorAt(0, QColor(ACCENT_FROM))
-    accent.setColorAt(1, QColor(ACCENT_TO))
-    _fill_wedge(painter, m.lifted, QBrush(accent))
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor(HUB))
-    painter.drawEllipse(c, m.hub_r, m.hub_r)
+    inset, side, radius = m.plate
+    painter.setBrush(QColor(PLATE))
+    painter.drawRoundedRect(QRectF(inset, inset, side, side), radius, radius)
+    painter.setBrush(QColor(UPPER))
+    painter.drawPath(half_path(m.upper))
+    painter.setBrush(QColor(LOWER))
+    painter.drawPath(half_path(m.lower))
     painter.restore()
 
 
@@ -219,68 +168,34 @@ def render_app_icon(size: int) -> QPixmap:
 
 
 # --------------------------------------------------------------------------- the SVG master
-def _point(cx: float, cy: float, r: float, deg: float) -> str:
+def _point(h: Half, deg: float) -> str:
     a = math.radians(deg)
-    return f"{cx + r * math.cos(a):.3f} {cy - r * math.sin(a):.3f}"
+    return f"{h.cx + h.r * math.cos(a):.3f} {h.cy - h.r * math.sin(a):.3f}"
 
 
-def _svg_wedge(w: Wedge, paint: str) -> str:
-    r0, r1, start, span = w.inset()
-    end = start + span
-    large = 1 if span > 180 else 0
-    d = (
-        f"M {_point(w.cx, w.cy, r1, start)} "
-        f"A {r1:.3f} {r1:.3f} 0 {large} 0 {_point(w.cx, w.cy, r1, end)} "
-        f"L {_point(w.cx, w.cy, r0, end)} "
-        f"A {r0:.3f} {r0:.3f} 0 {large} 1 {_point(w.cx, w.cy, r0, start)} Z"
-    )
-    return (
-        f'  <path d="{d}" fill="{paint}" stroke="{paint}" '
-        f'stroke-width="{w.round_px:.3f}" stroke-linejoin="round"/>'
-    )
+def _svg_half(h: Half, paint: str) -> str:
+    start, end = h.faces_deg - 90.0, h.faces_deg + 90.0
+    d = f"M {_point(h, start)} A {h.r:.3f} {h.r:.3f} 0 0 0 {_point(h, end)} Z"
+    return f'  <path d="{d}" fill="{paint}"/>'
 
 
 def svg_document(size: int = 256) -> str:
-    """The SVG master at ``size`` (the large-size geometry: eight slots, the shadow)."""
+    """The SVG master at ``size``: the plate and the two halves, from ``mark``."""
     m = mark(size)
-    c = m.centre
-    x1, y1, x2, y2 = _accent_line(m)
-    sx, sy, sr, fade = _shadow_geometry(m)
-    rim_w = max(1.0, size * 0.006)
+    inset, side, radius = m.plate
     lines = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" '
         f'width="{size}" height="{size}">',
-        "  <defs>",
-        f'    <radialGradient id="shadow" gradientUnits="userSpaceOnUse" cx="{sx:.3f}" '
-        f'cy="{sy:.3f}" r="{sr:.3f}">',
-        f'      <stop offset="{fade:.4f}" stop-color="#000000" '
-        f'stop-opacity="{SHADOW_ALPHA / 255:.4f}"/>',
-        '      <stop offset="1" stop-color="#000000" stop-opacity="0"/>',
-        "    </radialGradient>",
-        f'    <linearGradient id="disc" gradientUnits="userSpaceOnUse" x1="0" '
-        f'y1="{c - m.disc_r:.3f}" x2="0" y2="{c + m.disc_r:.3f}">',
-        f'      <stop offset="0" stop-color="{DISC_TOP}"/>',
-        f'      <stop offset="1" stop-color="{DISC_BOTTOM}"/>',
-        "    </linearGradient>",
-        f'    <linearGradient id="accent" gradientUnits="userSpaceOnUse" x1="{x1:.3f}" '
-        f'y1="{y1:.3f}" x2="{x2:.3f}" y2="{y2:.3f}">',
-        f'      <stop offset="0" stop-color="{ACCENT_FROM}"/>',
-        f'      <stop offset="1" stop-color="{ACCENT_TO}"/>',
-        "    </linearGradient>",
-        "  </defs>",
+        f'  <rect x="{inset:.3f}" y="{inset:.3f}" width="{side:.3f}" height="{side:.3f}" '
+        f'rx="{radius:.3f}" fill="{PLATE}"/>',
+        _svg_half(m.upper, UPPER),
+        _svg_half(m.lower, LOWER),
+        "</svg>",
     ]
-    if m.shadow:
-        lines.append(f'  <circle cx="{sx:.3f}" cy="{sy:.3f}" r="{sr:.3f}" fill="url(#shadow)"/>')
-    lines.append(f'  <circle cx="{c}" cy="{c}" r="{m.disc_r:.3f}" fill="url(#disc)"/>')
-    if m.shadow:
-        r, g, b, a = RIM
-        lines.append(
-            f'  <circle cx="{c}" cy="{c}" r="{m.disc_r - rim_w / 2:.3f}" fill="none" '
-            f'stroke="#{r:02X}{g:02X}{b:02X}" stroke-opacity="{a / 255:.4f}" '
-            f'stroke-width="{rim_w:.3f}"/>'
-        )
-    lines.extend(_svg_wedge(w, SLOT) for w in m.slots)
-    lines.append(_svg_wedge(m.lifted, "url(#accent)"))
-    lines.append(f'  <circle cx="{c}" cy="{c}" r="{m.hub_r:.3f}" fill="{HUB}"/>')
-    lines.append("</svg>")
     return "\n".join(lines) + "\n"
+
+
+def half_centre(h: Half) -> QPointF:
+    """A point well inside the half: halfway out along the direction it faces."""
+    a = math.radians(h.faces_deg)
+    return QPointF(h.cx + h.r / 2 * math.cos(a), h.cy - h.r / 2 * math.sin(a))

@@ -17,7 +17,7 @@ Rules:
   ``SPINNER_AFTER_NS`` and gives up after ``GIVE_UP_AFTER_NS`` (phase-3 §4).
 - **C5.** The hub repeats the hovered target, because Explorer's drag thumbnail covers the slot
   label. An EMPTY slot with nothing to say (no target, no reason) is not a hover at all: it reads
-  like a gap (RF-13). More without plugins is EMPTY too, but it carries a reason the hub shows.
+  like a gap (RF-13). More without plugins is such a slot (RD-56).
 - ``set_plan`` can be called twice: once by extension at DragEnter, and again after the async
   sniff. The second call keeps arming, hover and the More state.
 

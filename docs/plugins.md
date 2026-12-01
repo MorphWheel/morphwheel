@@ -134,7 +134,7 @@ under *your* folder and under your entry's top-level name:
 
 1. Copy the folder to `%APPDATA%\Morphwheel\plugins\<id>\`, where `<id>` is the `id` from
    `plugin.toml` (`plugins\sample_plugin\`). The folder must be a real folder, not a link.
-2. Open the tray's **Settings…**, choose **Plugins**, and click **Rescan**. The plugin appears
+2. Open the tray's **Settings…**, choose **Plugins**, and click **Refresh list**. The plugin appears
    unchecked. (**Open plugins folder** takes you to the right place; it creates the folder if need
    be.)
 3. Tick the row and confirm the prompt. Plugins run Python code with your permissions, which is
@@ -142,7 +142,7 @@ under *your* folder and under your entry's top-level name:
 4. Shift-drag a file: your targets are in the More arc (the NW slot). Drag rows on the page, or
    use **Move up** and **Move down**, to order the arc.
 
-A plugin you edit in place needs another **Rescan**: the workers are replaced so the new code
+A plugin you edit in place needs another **Refresh list**: the workers are replaced so the new code
 loads (a tick or untick alone gives the workers the new list before their next file; one in
 flight finishes first). The trust record is `[plugins] enabled` in
 `%APPDATA%\Morphwheel\settings.toml`, keyed by id, and `order` is the arc order.
@@ -156,7 +156,7 @@ The Plugins page lists folders it can't use, with a reason:
 | No plugin.toml | Put `plugin.toml` directly in the plugin's folder (a zip often adds a level). |
 | plugin.toml must be inside a plugin folder | A `plugin.toml` sits at the root of the plugins folder; move it into `<id>\`. |
 | The folder name doesn't match the plugin id | Rename the folder to the `id` (case doesn't matter). |
-| The manifest is invalid | The reason names the field: fix it and Rescan. |
+| The manifest is invalid | The reason names the field: fix it and click Refresh list. |
 | Another plugin has this id | Two folders claim one `id`; rename one of them in its manifest and its folder. |
 | The plugin's module name is used by another plugin | Rename the module and the `entry`; the id is a safe name. |
 | Links aren't followed; copy the folder here | Copy the folder (or the manifest) instead of linking it. |
@@ -166,7 +166,7 @@ A manifest that isn't UTF-8 text, or is larger than 64 KiB, shows as invalid. Fo
 starts with `.` or `_` are skipped without a word.
 
 A plugin that loads but fails on every file says so in the toast; the detail is in
-`%LOCALAPPDATA%\Morphwheel\logs\morphwheel.log` (**Open log folder** in the tray menu). "resolves
+`%LOCALAPPDATA%\Morphwheel\logs\morphwheel.log` (Settings, About, **Logs**, *Open folder*). "resolves
 outside the plugin's folder", "is a module of its own beside …" and "is a folder without
 `__init__.py`" are the loader's rules from the previous section.
 
@@ -176,4 +176,4 @@ outside the plugin's folder", "is a module of its own beside …" and "is a fold
 - The module is named after the id; helpers are inside the package.
 - Expected failures raise the API's errors, with messages written for the log.
 - The converter writes only `ctx.output_path` and never opens the input for writing.
-- It works from a worker: copy the folder into the plugins folder, Rescan, enable, convert.
+- It works from a worker: copy the folder into the plugins folder, Refresh list, enable, convert.

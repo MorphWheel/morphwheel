@@ -6,7 +6,9 @@
 
 ## What it is
 
-**Morphwheel** is a free, open-source (MIT) image converter for Windows File Explorer.
+**Morphwheel** is a free, open-source (MIT) file converter for Windows File Explorer. It
+converts images today; the common document formats (PDF, Word, Excel) are the planned next
+step (RD-62).
 
 1. Start dragging a file in File Explorer.
 2. Press **Shift**.

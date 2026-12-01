@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import math
 import statistics
 import sys
 import time
@@ -20,11 +21,11 @@ import pytest
 from PySide6.QtCore import QPointF, QSize
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPalette
 
-from morphwheel.core.catalog import Catalog, SlotPos
+from morphwheel.core.catalog import MORE_SLOT, Catalog, SlotPos, SlotStatus
 from morphwheel.core.formats import FormatId
 from morphwheel.core.geometry import MoreArc, WheelGeometry, polar
 from morphwheel.core.wheel_session import MORE_DWELL_NS, SessionView
-from morphwheel.ui.theme import Scheme, Theme
+from morphwheel.ui.theme import Scheme, Theme, contrast
 from morphwheel.ui.wheel.glyphs import Glyph, GlyphSet
 from morphwheel.ui.wheel.renderer import (
     BULGE_PX,
@@ -182,19 +183,19 @@ def test_hover_shows_the_accent_and_a_four_pixel_bulge() -> None:
     rest = render(DARK, content, Frame())
     lit = render(DARK, content, Frame(bulge={SlotPos.N: 1.0}))
     assert near(at(rest, BESIDE, mid), DARK.palette.surface)
-    assert near(at(lit, BESIDE, mid), DARK.palette.accent)
-    # Proud of the ring: accent at slot_outer_r + 2, where the resting wheel shows only its shadow.
-    assert near(at(lit, 0, G.slot_outer_r + BULGE_PX / 2), DARK.palette.accent)
-    assert not near(at(rest, 0, G.slot_outer_r + BULGE_PX / 2), DARK.palette.accent)
-    # The neighbour is untouched.
-    assert near(at(lit, 45 + BESIDE, mid), DARK.palette.surface)
+    assert near(at(lit, BESIDE, mid), DARK.palette.accent_fill)
+    # Proud of the ring: the fill at slot_outer_r + 2, where the resting wheel shows its shadow.
+    assert near(at(lit, 0, G.slot_outer_r + BULGE_PX / 2), DARK.palette.accent_fill)
+    assert not near(at(rest, 0, G.slot_outer_r + BULGE_PX / 2), DARK.palette.accent_fill)
+    # A neighbour is untouched (WebP; PNG next door is the file's own format, outlined).
+    assert near(at(lit, 90 + BESIDE, mid), DARK.palette.surface)
 
 
 def test_the_hub_is_tinted_only_in_the_cancel_state() -> None:
     waiting, _ = content_for("waiting")  # the pointer sits at the center, but there is no plan
     halo, _ = content_for("halo")
     hover, _ = content_for("hover")
-    assert near(at(render(DARK, waiting, Frame()), 0, 0), DARK.palette.surface, 24)
+    assert near(at(render(DARK, waiting, Frame()), 0, G.hub_r - 6), DARK.palette.surface, 24)
     assert near(at(render(DARK, hover, Frame()), 0, G.hub_r - 6), DARK.palette.surface, 24)
     tinted = at(render(DARK, halo, Frame()), 0, G.hub_r - 6)  # Cancel: a touch of accent
     assert not near(tinted, DARK.palette.surface, 24)
@@ -204,7 +205,7 @@ def test_the_flash_lights_the_dropped_slot_only() -> None:
     content, _ = content_for("hover")
     mid = (G.slot_inner_r + G.slot_outer_r) / 2
     image = render(DARK, content, Frame(flash={SlotPos.S: 1.0}))
-    assert near(at(image, 180 + BESIDE, mid), DARK.palette.accent)
+    assert near(at(image, 180 + BESIDE, mid), DARK.palette.accent_fill)
     assert near(at(image, BESIDE, mid), DARK.palette.surface)
 
 
@@ -483,3 +484,91 @@ def test_a_growing_arc_rounds_its_corners_gradually() -> None:
         sharp = area(_sector(c, 150, outer, 0, 27))
         ratios.append(area(_rounded_sector(c, 150, outer, 0, 27, 6.0)) / sharp)
     assert max(abs(b - a) for a, b in itertools.pairwise(ratios)) < 0.03
+
+
+# --------------------------------------------------------------------------- the redesign (RD-56)
+
+
+def _caption_content(caption: str) -> Content:
+    content, _ = content_for("hover")
+    return Content(
+        content.view,
+        content.hub,
+        content.labels,
+        content.item_labels,
+        content.glyphs,
+        content.item_glyphs,
+        caption,
+    )
+
+
+def test_a_slot_with_nothing_to_offer_is_not_drawn() -> None:
+    """W2: More without plugins was a greyed, dead slot. Now the disc shows through."""
+    view = planned_session(Catalog.of(BUILTINS), ("a.png",), G).on_pointer(polar(0, 80), 10 * MS)
+    assert view.plan is not None
+    assert view.plan.slots[MORE_SLOT].status is SlotStatus.EMPTY  # no plugins: nothing to offer
+    content = Content(view, HubText("JPG"), slot_labels(view.plan, "More"))
+    mid = (G.slot_inner_r + G.slot_outer_r) / 2
+    image = render(LIGHT, content, Frame())
+    assert near(at(image, BESIDE, mid), LIGHT.palette.surface, 12)  # a live slot: white
+    empty = at(image, 315, mid)
+    assert not near(empty, LIGHT.palette.surface, 12)
+    assert near(empty, LIGHT.palette.disc, 24)  # 92 % of the disc over nothing
+
+
+def test_the_files_own_format_is_outlined_not_filled() -> None:
+    """W2: the source format is marked as "this one", and its label stays readable."""
+    content, _ = content_for("hover")  # photo.png: PNG (NE) is the source
+    assert content.view is not None
+    assert content.view.plan is not None
+    assert content.view.plan.slots[SlotPos.NE].status is SlotStatus.SOURCE
+    mid = (G.slot_inner_r + G.slot_outer_r) / 2
+    image = render(LIGHT, content, Frame())
+    inside = at(image, 45 + BESIDE, mid)
+    assert not near(inside, LIGHT.palette.surface, 12)  # no fill: the disc
+    assert near(inside, LIGHT.palette.disc, 24)
+    assert contrast(LIGHT.palette.text_secondary, LIGHT.palette.disc) >= 4.5
+    assert contrast(DARK.palette.text_secondary, DARK.palette.disc) >= 4.5
+
+
+def test_the_caption_is_drawn_under_the_disc_and_inside_the_halo() -> None:
+    """W1: the sentence the hub can't hold. Every pixel of it lies inside the halo (C2, C3)."""
+    without = render(LIGHT, _caption_content(""), Frame())
+    long = "a-very-long-holiday-photo-name-from-2026-that-never-ends.png"
+    for caption in ("Convert to JPG", long):
+        image = render(LIGHT, _caption_content(caption), Frame())
+        edge = G.slot_outer_r + BULGE_PX + 8 + 2  # just inside the pill's top edge: its fill
+        assert near(at(image, 180, edge), LIGHT.palette.surface, 12)
+        assert not near(at(without, 180, edge), LIGHT.palette.surface, 12)  # the control
+        c = SIZE.width() / 2
+        for py in range(image.height()):
+            for px in range(image.width()):
+                if math.hypot(px + 0.5 - c, py + 0.5 - c) > G.halo_r + 1:
+                    assert image.pixelColor(px, py).alpha() == 0, (caption, px, py)
+
+
+def test_the_text_grows_with_the_large_wheel_only() -> None:
+    """W7: 12 px labels on a 20 % larger wheel read small; the Small wheel keeps the ramp."""
+    from morphwheel.ui.wheel.renderer import _scaled
+
+    font = LIGHT.fonts.slot_label
+    assert _scaled(font, 1.2).pixelSize() == round(font.pixelSize() * 1.2)
+    assert _scaled(font, 1.0) is font
+    assert _scaled(font, 0.85) is font
+
+
+def test_a_long_hub_word_shrinks_before_it_is_cut() -> None:
+    """W1: "Compress" was drawn as "C…ess" in the 60 px hub."""
+    from PySide6.QtGui import QFont, QFontMetricsF
+
+    from morphwheel.ui.wheel.renderer import HUB_STEP_DOWN_PX, _fitting
+
+    base = LIGHT.fonts.hub_top
+    word = QFontMetricsF(base).horizontalAdvance("Compress")
+    assert _fitting(base, "Compress", word + 1) is base  # it fits: untouched
+    one_down = QFont(base)
+    one_down.setPixelSize(base.pixelSize() - 1)
+    fits_one_down = QFontMetricsF(one_down).horizontalAdvance("Compress")
+    assert fits_one_down < word  # the control: a smaller font is narrower
+    assert _fitting(base, "Compress", fits_one_down).pixelSize() == base.pixelSize() - 1
+    assert _fitting(base, "Compress", 1.0).pixelSize() == base.pixelSize() - HUB_STEP_DOWN_PX
