@@ -1,8 +1,18 @@
-"""Image formats: identifying a file by its extension, or by its first bytes.
+"""File formats: identifying a file by its extension, or by its first bytes.
 
 ``sniff()`` is pure. It looks at a byte prefix the caller already read (at most ``SNIFF_BYTES``) and
 reports the real format, plus whether the image is animated. Callers do the I/O off the GUI thread,
 after DragEnter (phase-4 §3). Until a sniff has run, the extension decides.
+
+**Families (RD-63, DC-5).** Every format belongs to one :class:`Family`; the wheel's layout
+follows the family of what is being dragged (``core.catalog``).
+
+**Office files (RD-63).** A Word, Excel or PowerPoint file is a ZIP archive (the modern formats)
+or an OLE2 compound file (the old ones, and a modern file with a password). The first bytes
+therefore say which *container* it is, not which application wrote it: the extension picks the
+format, and the sniff only confirms that the container is one an Office file can have. A file
+named ``.docx`` whose bytes are neither is not offered to the wheel as a document. Macro-enabled
+files (``.docm``, ``.xlsm``, ``.pptm``) are not known formats on purpose.
 """
 
 from __future__ import annotations
@@ -28,12 +38,41 @@ class FormatId(StrEnum):
     GIF = "gif"
     ICO = "ico"
     PDF = "pdf"
+    DOCX = "docx"
+    DOC = "doc"
+    RTF = "rtf"
+    XLSX = "xlsx"
+    XLS = "xls"
+    CSV = "csv"
+    PPTX = "pptx"
+    PPT = "ppt"
 
     @property
     def label(self) -> str:
         """The name the wheel shows (phase-3 §2.2): ``JPG``, not ``JPEG``. The builtin
         manifest's target labels match it (a test holds them to it)."""
         return _LABELS[self]
+
+    @property
+    def family(self) -> Family:
+        return _FAMILIES[self]
+
+
+class Family(StrEnum):
+    """What kind of file a format is. The wheel has one layout per family (DC-5)."""
+
+    IMAGE = "image"
+    PDF = "pdf"
+    WORD = "word"
+    EXCEL = "excel"
+    POWERPOINT = "powerpoint"
+
+
+class Container(StrEnum):
+    """What the first bytes of an Office file can tell: the wrapping, not the application."""
+
+    ZIP = "zip"  # the modern formats (.docx, .xlsx, .pptx)
+    OLE2 = "ole2"  # the old formats, and a modern file with a password
 
 
 _LABELS: Mapping[FormatId, str] = MappingProxyType(
@@ -48,7 +87,37 @@ _LABELS: Mapping[FormatId, str] = MappingProxyType(
         FormatId.GIF: "GIF",
         FormatId.ICO: "ICO",
         FormatId.PDF: "PDF",
+        FormatId.DOCX: "Word",
+        FormatId.DOC: "DOC",
+        FormatId.RTF: "RTF",
+        FormatId.XLSX: "Excel",
+        FormatId.XLS: "XLS",
+        FormatId.CSV: "CSV",
+        FormatId.PPTX: "PowerPoint",
+        FormatId.PPT: "PPT",
     }
+)
+
+_OFFICE_FAMILIES: Mapping[FormatId, Family] = MappingProxyType(
+    {
+        FormatId.PDF: Family.PDF,
+        FormatId.DOCX: Family.WORD,
+        FormatId.DOC: Family.WORD,
+        FormatId.RTF: Family.WORD,
+        FormatId.XLSX: Family.EXCEL,
+        FormatId.XLS: Family.EXCEL,
+        FormatId.CSV: Family.EXCEL,
+        FormatId.PPTX: Family.POWERPOINT,
+        FormatId.PPT: Family.POWERPOINT,
+    }
+)
+_FAMILIES: Mapping[FormatId, Family] = MappingProxyType(
+    {f: _OFFICE_FAMILIES.get(f, Family.IMAGE) for f in FormatId}
+)
+
+# The formats whose file is a ZIP or an OLE2 container. RTF and CSV are text.
+IN_A_CONTAINER: frozenset[FormatId] = frozenset(
+    {FormatId.DOCX, FormatId.DOC, FormatId.XLSX, FormatId.XLS, FormatId.PPTX, FormatId.PPT}
 )
 
 
@@ -71,6 +140,14 @@ EXTENSIONS: Mapping[str, FormatId] = MappingProxyType(
         ".gif": FormatId.GIF,
         ".ico": FormatId.ICO,
         ".pdf": FormatId.PDF,
+        ".docx": FormatId.DOCX,
+        ".doc": FormatId.DOC,
+        ".rtf": FormatId.RTF,
+        ".xlsx": FormatId.XLSX,
+        ".xls": FormatId.XLS,
+        ".csv": FormatId.CSV,
+        ".pptx": FormatId.PPTX,
+        ".ppt": FormatId.PPT,
     }
 )
 
@@ -87,6 +164,14 @@ OUTPUT_EXTENSION: Mapping[FormatId, str] = MappingProxyType(
         FormatId.GIF: ".gif",
         FormatId.ICO: ".ico",
         FormatId.PDF: ".pdf",
+        FormatId.DOCX: ".docx",
+        FormatId.DOC: ".doc",
+        FormatId.RTF: ".rtf",
+        FormatId.XLSX: ".xlsx",
+        FormatId.XLS: ".xls",
+        FormatId.CSV: ".csv",
+        FormatId.PPTX: ".pptx",
+        FormatId.PPT: ".ppt",
     }
 )
 
@@ -100,6 +185,7 @@ def format_from_path(path: Path) -> FormatId | None:
 class Sniff:
     format: FormatId | None
     animated: bool | None  # None = can't tell from this prefix; the worker decides
+    container: Container | None = None  # set when the bytes are a ZIP or an OLE2 file
 
 
 @dataclass(frozen=True)
@@ -121,14 +207,15 @@ class FileInfo:
     def with_sniff(self, result: Sniff) -> FileInfo:
         """Refine this info with a sniff.
 
-        The bytes win over the extension when they're recognized.
+        The bytes win over the extension when they're recognized. An Office file is recognized
+        only by its container: a name that claims one, over bytes that are neither a known
+        format nor a container, is no known format (the wheel then says so, instead of offering
+        a conversion that can only fail).
         """
-        return replace(
-            self,
-            format=result.format if result.format is not None else self.format,
-            animated=result.animated,
-            sniffed=True,
-        )
+        fmt = result.format if result.format is not None else self.format
+        if result.format is None and result.container is None and self.format in IN_A_CONTAINER:
+            fmt = None
+        return replace(self, format=fmt, animated=result.animated, sniffed=True)
 
 
 # --------------------------------------------------------------------------- sniffing
@@ -136,8 +223,13 @@ _HEIF_BRANDS = frozenset({b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", 
 _HEIF_SEQUENCE_BRANDS = frozenset({b"hevc", b"hevx", b"msf1"})
 
 
+_ZIP_MAGIC = b"PK\x03\x04"
+_OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+
+
 def sniff(header: bytes) -> Sniff:
-    """Identify an image from its first bytes. Unknown data gives ``Sniff(None, None)``."""
+    """Identify a file from its first bytes. Unknown data gives ``Sniff(None, None)``; a ZIP or
+    an OLE2 file gives no format, only its ``container``."""
     if header.startswith(b"\xff\xd8\xff"):
         return Sniff(FormatId.JPEG, False)
     if header.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -156,6 +248,12 @@ def sniff(header: bytes) -> Sniff:
         return Sniff(FormatId.ICO, False)
     if header.startswith(b"%PDF-"):
         return Sniff(FormatId.PDF, False)
+    if header.startswith(b"{\\rtf"):
+        return Sniff(FormatId.RTF, False)
+    if header.startswith(_ZIP_MAGIC):
+        return Sniff(None, None, Container.ZIP)
+    if header.startswith(_OLE2_MAGIC):
+        return Sniff(None, None, Container.OLE2)
     return Sniff(None, None)
 
 

@@ -4,6 +4,11 @@
 A5a), so they must stay picklable: plain dataclasses, ``Path`` and enums. ``Task.options`` is a
 read-only copy of the caller's mapping. It pickles as a plain ``dict``, but ``dataclasses.asdict``
 can't copy it, so don't use ``asdict`` on a ``Task``.
+
+**Many in, many out (S16, RD-63).** A task is still one unit of work with one result, but it may
+read several files (``Task.sources``: a Combine job is one task over all of them) and it may
+create a folder of files (``CreatedFile.members``: a PDF's pages). New fields come last and have
+defaults, so everything that builds these positionally is unchanged.
 """
 
 from __future__ import annotations
@@ -46,9 +51,17 @@ class Task:
     # The sniffed format (S3, carry-over RF-3). None when no sniff ran before the drop; the worker
     # then reads the header itself. Output names follow this, never the file name alone (RD-3).
     source_format: FormatId | None = None
+    # The other inputs of a many-in task (Combine), in page order after ``source``.
+    more_sources: tuple[Path, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "options", MappingProxyType(dict(self.options)))
+        object.__setattr__(self, "more_sources", tuple(self.more_sources))
+
+    @property
+    def sources(self) -> tuple[Path, ...]:
+        """Every file this task reads, in order. Each one is fingerprinted before and after."""
+        return (self.source, *self.more_sources)
 
     # A mappingproxy can't be pickled: send the options as a dict and wrap them again on arrival.
     def __getstate__(self) -> dict[str, Any]:
@@ -66,6 +79,13 @@ class CreatedFile:
     mtime_ns: int
     source: Path
     file_id: int = 0  # st_ino at commit time; 0 when unknown (Undo then checks size and mtime only)
+    # Non-empty: ``path`` is a folder Morphwheel created, and these are the files in it, all of
+    # them (DC-8). ``size`` is then their total; Undo checks each member, never the folder alone.
+    members: tuple[CreatedFile, ...] = ()
+
+    @property
+    def is_folder(self) -> bool:
+        return bool(self.members)
 
 
 class TaskStatus(StrEnum):
@@ -86,6 +106,8 @@ class TaskResult:
     used_fallback: bool = False
     source_intact: bool = True  # integrity guard verdict
     duration_ms: float = 0.0
+    # A many-in task that failed because of one input: which one (else None).
+    culprit: Path | None = None
 
     @classmethod
     def failure(
@@ -96,6 +118,7 @@ class TaskResult:
         *,
         intact: bool = True,
         duration_ms: float = 0.0,
+        culprit: Path | None = None,
     ) -> TaskResult:
         """A FAILED result for ``task``: one builder for the worker, pool and dispatcher."""
         return cls(
@@ -107,6 +130,7 @@ class TaskResult:
             detail=detail,
             source_intact=intact,
             duration_ms=duration_ms,
+            culprit=culprit,
         )
 
 
@@ -126,6 +150,12 @@ class JobResult:
     job_id: str
     target: Target
     results: tuple[TaskResult, ...]
+    input_count: int = 0  # the files that were dropped; 0 = one per result (as before S16)
+
+    @property
+    def file_count(self) -> int:
+        """How many files the user dropped. A Combine job has one result for all of them."""
+        return self.input_count or len(self.results)
 
     def _count(self, status: TaskStatus) -> int:
         return sum(1 for r in self.results if r.status is status)

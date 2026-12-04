@@ -2,8 +2,13 @@
 
 - **Name.** A conversion gives ``<stem><ext>``. Compress gives ``<stem> (compressed)<ext>``. It
   keeps the source's own extension when that matches the detected format; a file with no
-  extension, or a mislabeled one, gets the detected format's extension instead. Only a known image
+  extension, or a mislabeled one, gets the detected format's extension instead. Only a known
   extension is cut from ``<stem>``: ``Dr. Who`` stays whole (RD-3).
+- **Combine (DC-9).** One file for all the inputs, named after the first:
+  ``<first stem> (combined)<ext>``, beside the first.
+- **A folder of pages (DC-8).** A conversion that gives several files puts them in a new folder
+  beside the source, named ``<stem>`` (then ``<stem> (1)``…), as ``page 001<ext>``,
+  ``page 002<ext>``… The digits grow with the page count, so the names always sort in page order.
 - **Collision.** The name gets `` (1)``, `` (2)``, … up to ``MAX_COLLISION_SUFFIX``. These are only
   *candidates*: ``engine.file_ops.reserve_unique`` claims one atomically (exclusive create), so a
   file is never overwritten, even in a race.
@@ -23,6 +28,10 @@ from morphwheel.core.formats import OUTPUT_EXTENSION, FormatId, format_from_path
 
 MAX_COLLISION_SUFFIX = 999
 COMPRESSED_TAG = "compressed"
+COMBINED_TAG = "combined"
+PAGE_TAG = "page"
+PAGE_MIN_DIGITS = 3
+PAGES_FOLDER = "pages"  # for a source whose name is nothing but dots and spaces
 
 
 def output_extension(source: Path, target: Target, source_format: FormatId | None) -> str:
@@ -45,10 +54,11 @@ def candidate_paths(
 ) -> Iterator[Path]:
     """Output paths to try, in order. Finite: the base name, then ``(1)`` to ``(999)``."""
     folder = source.parent if directory is None else directory
-    # Only a known image extension is dropped; in "Dr. Who", ". Who" is part of the name.
-    stem = source.stem if format_from_path(source) is not None else source.name
+    stem = _stem(source)
     if target.kind is TargetKind.COMPRESS:
         stem = f"{stem} ({COMPRESSED_TAG})"
+    elif target.kind is TargetKind.COMBINE:
+        stem = f"{stem} ({COMBINED_TAG})"
     ext = output_extension(source, target, source_format)
     forbidden = str(source).casefold()  # Windows paths are case-insensitive
     names = (f"{stem}{ext}", *(f"{stem} ({n}){ext}" for n in range(1, MAX_COLLISION_SUFFIX + 1)))
@@ -56,6 +66,35 @@ def candidate_paths(
         candidate = folder / name
         if str(candidate).casefold() != forbidden:
             yield candidate
+
+
+def folder_candidates(source: Path, directory: Path | None = None) -> Iterator[Path]:
+    """Names for a folder of ``source``'s pages, in order: ``<stem>``, then ``(1)`` to ``(999)``.
+
+    Only candidates, as for files: the folder is claimed by a rename that fails on an existing
+    name (``engine.file_ops``), so nothing that is there is ever merged into or replaced.
+    """
+    folder = source.parent if directory is None else directory
+    # Windows drops trailing spaces and dots from a folder's name ("scan .pdf" would ask for
+    # "scan " and get "scan"): ask for the name that will really be there.
+    stem = _stem(source).rstrip(" .") or PAGES_FOLDER
+    forbidden = str(source).casefold()
+    names = (stem, *(f"{stem} ({n})" for n in range(1, MAX_COLLISION_SUFFIX + 1)))
+    for name in names:
+        candidate = folder / name
+        if str(candidate).casefold() != forbidden:  # a source with no extension
+            yield candidate
+
+
+def page_name(index: int, total: int, extension: str) -> str:
+    """The name of page ``index`` (from 1) of ``total``: ``page 001.jpg``."""
+    width = max(PAGE_MIN_DIGITS, len(str(total)))
+    return f"{PAGE_TAG} {index:0{width}d}{extension}"
+
+
+def _stem(source: Path) -> str:
+    """Only a known extension is dropped; in "Dr. Who", ". Who" is part of the name."""
+    return source.stem if format_from_path(source) is not None else source.name
 
 
 def output_directory(

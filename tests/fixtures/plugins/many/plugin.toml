@@ -1,0 +1,20 @@
+[plugin]
+id = "test.many"
+name = "Test: many in, many out"
+version = "0.0.1"
+api = "0.2"
+entry = "many_plugin:Converter"
+
+[[targets]]
+id = "join"
+label = "Join"
+kind = "combine"
+output = "png"
+accepts = ["png", "jpeg", "bmp", "gif", "webp", "tiff"]
+
+[[targets]]
+id = "split"
+label = "Split"
+output = "png"
+fanout = true
+accepts = ["jpeg", "bmp", "gif", "webp", "tiff"]

@@ -15,7 +15,10 @@ from PIL import Image
 from morphwheel.core.errors import SEVERITY, ErrorCode, Severity, severity
 from morphwheel.core.formats import (
     EXTENSIONS,
+    IN_A_CONTAINER,
     OUTPUT_EXTENSION,
+    Container,
+    Family,
     FileInfo,
     FormatId,
     Sniff,
@@ -50,6 +53,17 @@ def test_only_source_changed_is_critical() -> None:
         ("a.webp", FormatId.WEBP),
         ("a.txt", None),
         ("noext", None),
+        ("Report.DOCX", FormatId.DOCX),
+        ("old.doc", FormatId.DOC),
+        ("a.rtf", FormatId.RTF),
+        ("sheet.xlsx", FormatId.XLSX),
+        ("sheet.xls", FormatId.XLS),
+        ("data.csv", FormatId.CSV),
+        ("deck.pptx", FormatId.PPTX),
+        ("deck.ppt", FormatId.PPT),
+        ("macro.docm", None),  # macro-enabled files are not known formats on purpose
+        ("macro.xlsm", None),
+        ("macro.pptm", None),
     ],
 )
 def test_format_from_path(name: str, expected: FormatId | None) -> None:
@@ -172,7 +186,75 @@ def test_every_format_has_the_label_the_wheel_shows_and_the_builtin_manifest_agr
         "GIF",
         "ICO",
         "PDF",
+        "Word",
+        "DOC",
+        "RTF",
+        "Excel",
+        "XLS",
+        "CSV",
+        "PowerPoint",
+        "PPT",
     ]
     for target in builtin_manifest().targets:
         if target.output_format is not None:
             assert target.label == target.output_format.label, target.id
+
+
+# --------------------------------------------------------------------------- families, documents
+
+
+def test_every_format_has_one_family() -> None:
+    images = {f for f in FormatId if f.family is Family.IMAGE}
+    assert images == {
+        FormatId.JPEG,
+        FormatId.PNG,
+        FormatId.WEBP,
+        FormatId.AVIF,
+        FormatId.HEIC,
+        FormatId.BMP,
+        FormatId.TIFF,
+        FormatId.GIF,
+        FormatId.ICO,
+    }
+    assert FormatId.PDF.family is Family.PDF
+    assert {f for f in FormatId if f.family is Family.WORD} == {
+        FormatId.DOCX,
+        FormatId.DOC,
+        FormatId.RTF,
+    }
+    assert {f for f in FormatId if f.family is Family.EXCEL} == {
+        FormatId.XLSX,
+        FormatId.XLS,
+        FormatId.CSV,
+    }
+    assert {f for f in FormatId if f.family is Family.POWERPOINT} == {FormatId.PPTX, FormatId.PPT}
+
+
+def test_an_office_file_is_known_by_its_container_only() -> None:
+    assert sniff(b"PK\x03\x04" + b"\x00" * 40) == Sniff(None, None, Container.ZIP)
+    assert sniff(bytes.fromhex("d0cf11e0a1b11ae1") + b"\x00" * 40) == Sniff(
+        None, None, Container.OLE2
+    )
+    assert sniff(b"{\\rtf1\\ansi") == Sniff(FormatId.RTF, False)
+    assert sniff(b"PK\x05\x06") == Sniff(None, None)  # an empty archive is not a document
+
+
+@pytest.mark.parametrize("fmt", sorted(IN_A_CONTAINER))
+def test_a_name_that_claims_an_office_file_needs_a_container(fmt: FormatId) -> None:
+    info = FileInfo.from_path(Path("C:/x/file" + OUTPUT_EXTENSION[fmt]))
+    assert info.format is fmt  # the extension decides until the bytes are read
+    for container in Container:  # a password turns a .docx into an OLE2 file: both are fine
+        confirmed = info.with_sniff(Sniff(None, None, container))
+        assert confirmed.format is fmt
+        assert confirmed.sniffed
+    junk = info.with_sniff(Sniff(None, None))
+    assert junk.format is None  # not a document: the wheel says so, nothing is offered
+    assert junk.sniffed
+    assert info.with_sniff(Sniff(FormatId.PDF, False)).format is FormatId.PDF  # the bytes win
+
+
+@pytest.mark.parametrize("fmt", [FormatId.RTF, FormatId.CSV, FormatId.JPEG, FormatId.PDF])
+def test_other_formats_keep_their_extension_over_unknown_bytes(fmt: FormatId) -> None:
+    info = FileInfo.from_path(Path("C:/x/file" + OUTPUT_EXTENSION[fmt]))
+    assert info.with_sniff(Sniff(None, None)).format is fmt
+    assert info.with_sniff(Sniff(None, None, Container.ZIP)).format is fmt  # as before S16

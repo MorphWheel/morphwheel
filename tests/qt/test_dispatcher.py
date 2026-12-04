@@ -16,7 +16,7 @@ import pytest
 from PySide6.QtCore import QThread
 from PySide6.QtWidgets import QApplication
 
-from morphwheel.core.catalog import Catalog
+from morphwheel.core.catalog import Catalog, SlotPos, Target, TargetKind
 from morphwheel.core.errors import ErrorCode
 from morphwheel.core.formats import FileInfo, FormatId, Sniff
 from morphwheel.core.jobs import CreatedFile, DropRequest, JobOutcome, Task, TaskResult, TaskStatus
@@ -168,3 +168,154 @@ def test_set_options_applies_to_later_tasks(
     dispatcher.set_options({"compress_quality": 50})
     dispatcher.submit(DropRequest((FileInfo.from_path(tmp_path / "a.jpg"),), "compress", 0))
     assert pool.tasks[0][0].options == {"compress_quality": 50}
+
+
+# --------------------------------------------------------------------------- S16: routing, combine
+
+OFFICE = "office"
+DOCS_PDF = Target(
+    "pdf",
+    "PDF",
+    TargetKind.CONVERT,
+    FormatId.PDF,
+    frozenset({FormatId.DOCX, FormatId.RTF}),
+    OFFICE,
+    True,
+    SlotPos.SW,
+    requires="word",  # type: ignore[arg-type]
+)
+COMBINE = Target(
+    "combine",
+    "Combine",
+    TargetKind.COMBINE,
+    FormatId.PDF,
+    frozenset({FormatId.JPEG, FormatId.PNG, FormatId.PDF}),
+    "pdf_tools",
+    True,
+    SlotPos.S,
+)
+
+
+@pytest.fixture
+def documents(rig: tuple[JobDispatcher, FakePool, list[Any]]) -> tuple[JobDispatcher, FakePool]:
+    """The image builtins without Compress (Combine has its slot), plus documents to PDF."""
+    dispatcher, pool, _ = rig
+    images = [t for t in BUILTINS if t.id != "compress"]
+    dispatcher.set_catalog(Catalog.of([*images, DOCS_PDF, COMBINE]))
+    return dispatcher, pool
+
+
+def info(path: Path) -> FileInfo:
+    return FileInfo.from_path(path)
+
+
+def test_each_file_goes_to_the_plugin_that_converts_it(
+    rig: tuple[JobDispatcher, FakePool, list[Any]],
+    documents: tuple[JobDispatcher, FakePool],
+    tmp_path: Path,
+) -> None:
+    """One action, two providers: a task carries the member, never the merged view."""
+    dispatcher, pool = documents
+    events = rig[2]
+    files = (info(tmp_path / "a.png"), info(tmp_path / "b.docx"), info(tmp_path / "c.pdf"))
+    job_id = dispatcher.submit(DropRequest(files, "pdf", 0))
+    assert [(t.source.name, t.target.provider) for t, _ in pool.tasks] == [
+        ("a.png", "builtin"),
+        ("b.docx", OFFICE),
+    ]
+    assert all(not t.target.members for t, _ in pool.tasks)
+    assert pool.tasks[1][0].target is DOCS_PDF
+    assert ("progress", job_id, 1, 3) in events  # c.pdf is a PDF already: skipped at once
+    for index, (task, _) in enumerate(pool.tasks):
+        pool.complete(index, ok(task))
+    QApplication.processEvents()
+    result = next(e[1] for e in events if e[0] == "finished")
+    assert result.target.members  # the toast gets the action as the wheel showed it
+    assert result.target.label == "PDF"
+    assert (result.ok_count, result.skipped_count, result.file_count) == (2, 1, 3)
+
+
+def test_a_file_no_member_takes_fails_alone(
+    rig: tuple[JobDispatcher, FakePool, list[Any]],
+    documents: tuple[JobDispatcher, FakePool],
+    tmp_path: Path,
+) -> None:
+    """The plan never lets this through; if it happens, the other files still convert."""
+    dispatcher, pool = documents
+    events = rig[2]
+    files = (info(tmp_path / "a.png"), info(tmp_path / "sheet.xlsx"))
+    dispatcher.submit(DropRequest(files, "pdf", 0))
+    assert [t.source.name for t, _ in pool.tasks] == ["a.png"]
+    pool.complete(0, ok(pool.tasks[0][0]))
+    QApplication.processEvents()
+    result = next(e[1] for e in events if e[0] == "finished")
+    assert result.outcome is JobOutcome.PARTIAL
+    (failed,) = result.failed
+    assert failed.source.name == "sheet.xlsx"
+    assert failed.error is ErrorCode.PLUGIN_ERROR
+
+
+def test_combine_is_one_task_over_every_file_in_the_requests_order(
+    rig: tuple[JobDispatcher, FakePool, list[Any]],
+    documents: tuple[JobDispatcher, FakePool],
+    tmp_path: Path,
+) -> None:
+    dispatcher, pool = documents
+    events = rig[2]
+    b = info(tmp_path / "b.png").with_sniff(Sniff(FormatId.PNG, False))
+    a, c = info(tmp_path / "a.pdf"), info(tmp_path / "c.jpg")
+    job_id = dispatcher.submit(DropRequest((b, a, c), "combine", 0))
+    assert events[0] == ("started", job_id, 3)  # three files were dropped
+    ((task, _),) = pool.tasks
+    assert task.sources == (b.path, a.path, c.path)  # the caller's order: nothing is re-sorted
+    assert task.target is COMBINE
+    assert task.source_format is FormatId.PNG
+    assert task.options == {"jpeg_quality": 80}
+    created = CreatedFile(tmp_path / "b (combined).pdf", 10, 1, b.path)
+    pool.complete(0, TaskResult(job_id, 0, b.path, TaskStatus.OK, output=created))
+    QApplication.processEvents()
+    assert ("progress", job_id, 1, 1) in events
+    result = next(e[1] for e in events if e[0] == "finished")
+    assert result.outcome is JobOutcome.SUCCESS
+    assert len(result.results) == 1
+    assert result.file_count == 3  # a PDF among the inputs is combined, not skipped
+    assert result.outputs == (created,)
+    assert dispatcher.active_jobs == 0
+
+
+@pytest.mark.parametrize("count", [0, 1])
+def test_combine_with_too_few_files_finishes_at_once_with_nothing_to_do(
+    rig: tuple[JobDispatcher, FakePool, list[Any]],
+    documents: tuple[JobDispatcher, FakePool],
+    tmp_path: Path,
+    count: int,
+) -> None:
+    dispatcher, pool = documents
+    events = rig[2]
+    files = tuple(info(tmp_path / f"{i}.png") for i in range(count))
+    job_id = dispatcher.submit(DropRequest(files, "combine", 0))
+    assert pool.tasks == []
+    assert [e[0] for e in events] == ["started", "finished"]
+    result = events[-1][1]
+    assert result.job_id == job_id
+    assert result.outcome is JobOutcome.NOTHING_TO_DO
+    assert result.outputs == ()
+    assert dispatcher.active_jobs == 0
+
+
+def test_combine_with_a_file_it_cannot_take_makes_nothing_and_names_the_file(
+    rig: tuple[JobDispatcher, FakePool, list[Any]],
+    documents: tuple[JobDispatcher, FakePool],
+    tmp_path: Path,
+) -> None:
+    dispatcher, pool = documents
+    events = rig[2]
+    files = (info(tmp_path / "a.png"), info(tmp_path / "b.docx"), info(tmp_path / "c.png"))
+    dispatcher.submit(DropRequest(files, "combine", 0))
+    assert pool.tasks == []  # never a combined file with one input left out
+    result = events[-1][1]
+    assert result.outcome is JobOutcome.FAILED
+    (failed,) = result.results
+    assert failed.source == files[0].path
+    assert failed.culprit == files[1].path
+    assert result.file_count == 3

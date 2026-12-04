@@ -14,11 +14,22 @@ Contract for a converter:
 - Raise :class:`ConversionError` (or a subclass) for an expected failure. The toast shows a fixed
   sentence per error; the message goes to the log, so keep it free of paths. Any other exception
   is reported as a plugin error with its traceback in the log.
-- ``ctx.progress(fraction)`` is optional and cheap; call it for long conversions.
+- ``ctx.progress(fraction)`` is optional and cheap; call it for long conversions. A conversion
+  that reports progress is given more time before it is stopped.
 - Converters run in worker processes without Qt. They must be importable without side effects.
 
-Versioning: ``API_VERSION`` is ``(major, minor)``. A manifest's ``api`` must match the major and,
-while the major is 0, also the minor.
+Since 0.2, for targets that declare it in ``plugin.toml``:
+
+- **Several inputs** (``kind = "combine"``): ``ctx.input_paths`` holds every file, in the order
+  they go into the one output; ``ctx.input_path`` is the first. When one input is the reason for
+  a failure, pass it as ``ConversionError(..., input_path=that_file)`` so the toast can name it.
+- **Several outputs** (``fanout = true``): call ``ctx.next_output()`` once per output file, in
+  order, and write each returned temp file. One output becomes a file; several become a folder
+  of numbered files. A file that is asked for and left empty fails the conversion.
+
+Versioning: ``API_VERSION`` is ``(major, minor)``. A manifest's ``api`` must match the major.
+While the major is 0, its minor may be the current one or an older one: a 0.1 plugin runs
+unchanged under 0.2. What 0.2 added is refused in a manifest that declares 0.1.
 """
 
 from __future__ import annotations
@@ -27,21 +38,37 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-API_VERSION: tuple[int, int] = (0, 1)
+API_VERSION: tuple[int, int] = (0, 2)
 
 
 @runtime_checkable
 class ConversionContext(Protocol):
-    """What a converter is given for one file."""
+    """What a converter is given for one task."""
 
     @property
     def input_path(self) -> Path:
-        """The source file. Read-only by contract."""
+        """The source file (the first one, when there are several). Read-only by contract."""
+        ...
+
+    @property
+    def input_paths(self) -> tuple[Path, ...]:
+        """Every source file, in order (0.2). One element unless the target is a combine."""
         ...
 
     @property
     def output_path(self) -> Path:
-        """The temp file to write. It exists and is empty when ``convert`` starts."""
+        """The temp file to write. It exists and is empty when ``convert`` starts.
+
+        For a ``fanout`` target this is the file the latest ``next_output()`` returned (the
+        first one, if it was never called).
+        """
+        ...
+
+    def next_output(self) -> Path:
+        """A new, empty temp file for the next output of a ``fanout`` target (0.2).
+
+        Raises ``RuntimeError`` for any other target: those have exactly one output.
+        """
         ...
 
     @property
@@ -65,7 +92,15 @@ class Converter(Protocol):
 
 
 class ConversionError(Exception):
-    """An expected failure. The toast says so in a fixed sentence; the message goes to the log."""
+    """An expected failure. The toast says so in a fixed sentence; the message goes to the log.
+
+    ``input_path`` (0.2, optional) names the one input that caused it, for a target that reads
+    several. It is ignored unless it is one of ``ctx.input_paths``.
+    """
+
+    def __init__(self, *args: object, input_path: Path | None = None) -> None:
+        super().__init__(*args)
+        self.input_path = input_path
 
 
 class UnreadableInputError(ConversionError):
@@ -78,3 +113,7 @@ class UnsupportedAnimatedError(ConversionError):
 
 class EngineMissingError(ConversionError):
     """The format needs an engine that isn't installed, such as HEIC support (decision A6)."""
+
+
+class PasswordProtectedError(ConversionError):
+    """The input opens only with a password (0.2). Morphwheel never asks for one."""

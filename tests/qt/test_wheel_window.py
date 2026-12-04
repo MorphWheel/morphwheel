@@ -773,7 +773,12 @@ def test_the_caption_says_what_a_drop_does_or_why_it_cant(window: WheelWindow) -
     assert window._caption_text(HubInfo(HubKind.WAITING)) == ""
     window.hide_wheel()
     window.show_at((0, 0), T0 + 1)
-    bad = mime("notes.docx")
+    bad = mime("notes.txt")
     enter(window, bad)
     assert window.content().hub == HubText("⊘")
     assert window.content().caption == "Unknown format"
+    window.hide_wheel()
+    window.show_at((0, 0), T0 + 2)
+    enter(window, mime("notes.docx"))  # a known format (S16) that nothing converts yet
+    assert window.content().hub == HubText("⊘")
+    assert window.content().caption == "Not a supported format"

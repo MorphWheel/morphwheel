@@ -169,7 +169,7 @@ def _details_text(result: JobResult) -> str:
     where the log is. The tray's alert for a critical result takes the same payload."""
     lines = [translate("Toast", "Converting to %1").replace("%1", result.target.label), ""]
     for r in result.failed:
-        lines.append(f"{r.source} — {reason_text(r.error)}")
+        lines.append(f"{_blamed(r)} — {reason_text(r.error)}")
         code = r.error.value if r.error is not None else ""
         note = " · ".join(part for part in (code, (r.detail or "").strip()) if part)
         if note:
@@ -187,7 +187,7 @@ def _details_text(result: JobResult) -> str:
                 "These originals changed while they were being read, so nothing was written:",
             )
         )
-        lines.extend(str(r.source) for r in changed)
+        lines.extend(str(_blamed(r)) for r in changed)
     lines.append("")
     lines.append(translate("Toast", "No original was changed."))
     lines.append(translate("Toast", "The log has more: Settings, About, Logs."))
@@ -274,7 +274,7 @@ def _partial(result: JobResult) -> ToastModel:
 def _failed(result: JobResult) -> ToastModel:
     failed = result.failed
     if len(failed) == 1:
-        title = translate("Toast", "Couldn't convert %1").replace("%1", failed[0].source.name)
+        title = translate("Toast", "Couldn't convert %1").replace("%1", _blamed(failed[0]).name)
         body = reason_text(failed[0].error)
     else:
         title = translate("Toast", "Couldn't convert %n file(s)", None, len(failed))
@@ -285,14 +285,14 @@ def _failed(result: JobResult) -> ToastModel:
 
 def _source_changed(result: JobResult) -> ToastModel:
     changed = [r for r in result.results if not r.source_intact]
-    names = ", ".join(r.source.name for r in changed[:BODY_LINES])
+    names = ", ".join(_blamed(r).name for r in changed[:BODY_LINES])
     body = translate("Toast", "%1 changed while it was being converted.").replace("%1", names)
     body += "\n" + translate(
         "Toast",
         "Nothing was written. A file that is still being saved or synced does this: "
         "try again in a moment.",
     )
-    actions = (details_action(_details_text(result)), show_in_folder(changed[0].source))
+    actions = (details_action(_details_text(result)), show_in_folder(_blamed(changed[0])))
     return ToastModel(
         ToastKind.CRITICAL,
         translate("Toast", "The original changed during conversion"),
@@ -302,8 +302,13 @@ def _source_changed(result: JobResult) -> ToastModel:
     )
 
 
+def _blamed(result: TaskResult) -> Path:
+    """The file a failure is about: the input a many-file task named, else its source."""
+    return result.culprit or result.source
+
+
 def _failure_lines(failed: tuple[TaskResult, ...]) -> str:
-    lines = [f"{r.source.name} — {reason_text(r.error)}" for r in failed[:BODY_LINES]]
+    lines = [f"{_blamed(r).name} — {reason_text(r.error)}" for r in failed[:BODY_LINES]]
     if len(failed) > BODY_LINES:
         lines.append(translate("Toast", "and %n more", None, len(failed) - BODY_LINES))
     return "\n".join(lines)
@@ -319,6 +324,9 @@ def reason_text(code: ErrorCode | None) -> str:
         ),
         ErrorCode.ENGINE_MISSING: translate(
             "Toast", "HEIC support isn't installed. Install it in Settings, under Conversion."
+        ),
+        ErrorCode.PASSWORD_PROTECTED: translate(
+            "Toast", "The file is protected with a password. Remove the password, then try again."
         ),
         ErrorCode.NOT_SMALLER: translate(
             "Toast", "It's already as small as it gets, so no new file was made."

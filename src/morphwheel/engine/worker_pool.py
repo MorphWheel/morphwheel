@@ -16,9 +16,11 @@ Rules:
 - **Spawn, warmed at start.** ``start()`` spawns every worker and sends ``Configure``; the first
   task finds a warm process. The frozen app points ``multiprocessing`` at the Qt-free
   ``morphwheel-worker.exe`` (A5a) through ``executable``.
-- **Timeout → terminate → respawn.** A task over ``task_timeout_s`` kills its worker; the task is
-  reported ``TIMEOUT``. A worker that dies mid-task gives ``WORKER_CRASHED``. Either way a fresh
-  worker replaces it, and the other workers never notice.
+- **Timeout → terminate → respawn.** A task silent for ``task_timeout_s`` kills its worker; the
+  task is reported ``TIMEOUT``. Each ``Progress`` message restarts that time (S16: a long
+  document is many short pages), up to ``PROGRESS_TIMEOUT_FACTOR`` timeouts in all. A worker
+  that dies mid-task gives ``WORKER_CRASHED``. Either way a fresh worker replaces it, and the
+  other workers never notice.
 - **Nothing left behind.** The worker reports its temp path (``Reserved``) before converting; after
   a kill the supervisor removes that temp (the placeholder removes itself: delete-on-close).
 - **Callbacks run on the supervisor threads.** ``done``, ``on_progress`` and ``on_log`` are called
@@ -63,6 +65,7 @@ log = logging.getLogger("morphwheel.engine.pool")
 
 DEFAULT_SIZE = 2  # A5
 DEFAULT_TASK_TIMEOUT_S = 120.0
+PROGRESS_TIMEOUT_FACTOR = 10  # a task that keeps reporting progress gets this many timeouts
 READY_TIMEOUT_S = 60.0  # a scanner may hold the first frozen spawn for a while (S0)
 RESPAWN_BACKOFF_S = 1.0
 STOP_POLL_S = 0.2  # how often a running task looks for a shutdown
@@ -298,6 +301,9 @@ class WorkerPool:
         """Send one task and wait for its result. Returns ``(result, worker still usable)``."""
         start = time.monotonic()
         deadline = start + self._timeout
+        # A task that reports progress is alive: each report restarts its time (a long document
+        # is many short pages). Never without end: PROGRESS_TIMEOUT_FACTOR timeouts in all.
+        hard_deadline = start + self._timeout * PROGRESS_TIMEOUT_FACTOR
         temp: Path | None = None
         try:
             worker.conn.send(task)
@@ -318,7 +324,8 @@ class WorkerPool:
                 continue  # only a poll slice ran out, not the task's time
             if message is _TIMEOUT or message is _DEAD:
                 if message is _TIMEOUT:
-                    code, detail = ErrorCode.TIMEOUT, f"over {self._timeout:.0f} s"
+                    waited = time.monotonic() - start
+                    code, detail = ErrorCode.TIMEOUT, f"stopped after {waited:.0f} s"
                     log.error(
                         "worker %d: %s timed out; terminating", worker.index, task.source.name
                     )
@@ -336,6 +343,7 @@ class WorkerPool:
             if isinstance(message, Reserved):
                 temp = message.temp
             elif isinstance(message, Progress):
+                deadline = min(time.monotonic() + self._timeout, hard_deadline)
                 if self._on_progress is not None:
                     self._on_progress(message)
             elif isinstance(message, LogEvent):
@@ -391,9 +399,10 @@ class _Worker:
 
 
 def _sweep(temp: Path | None) -> None:
-    """After a kill: the temp is removed here (the killed process holds no handle on it)."""
+    """After a kill: the temp is removed here (the killed process holds no handle on it).
+    A fanout task's temp is a folder; ``remove_temp`` takes only what is ours out of it."""
     if temp is not None:
-        file_ops.remove_quietly(temp)
+        file_ops.remove_temp(temp)
 
 
 def _forward_to_gui_logger(record: logging.LogRecord) -> None:

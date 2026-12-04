@@ -19,6 +19,15 @@ Per task (§4.4), in this order, and every failure leaves nothing behind:
    with ``source_intact=False``: the critical alert.
 7. ``commit``: the temp gets its final name. Never a replace (``file_ops``).
 
+**Several inputs (S16, a Combine task).** Steps 1 and 6 cover every file in ``Task.sources``; the
+one that can't be read, or that changed, is named in ``TaskResult.culprit``. The output is named
+after the first source and goes beside it.
+
+**Several outputs (S16, a ``fanout`` target).** Step 3 makes a temp *folder* instead
+(``file_ops.reserve_dir``), the converter asks for one temp file per output
+(``ctx.next_output()``), and step 7 is ``commit_dir``: one output becomes a file, several become
+a folder of pages. The pool is told the temp folder, and sweeps it the same way.
+
 Exceptions map to ``ErrorCode`` in ``_error_code``: the API's errors to their codes, ``ENOSPC`` to
 ``NO_SPACE``, other ``OSError`` to ``WRITE_FAILED``, anything else to ``PLUGIN_ERROR`` with the
 traceback in ``detail`` (log only; the toast shows the code's text).
@@ -40,9 +49,9 @@ from types import MappingProxyType
 
 from morphwheel.core.catalog import TargetKind
 from morphwheel.core.errors import ErrorCode
-from morphwheel.core.formats import SNIFF_BYTES, FormatId, sniff
-from morphwheel.core.jobs import Task, TaskResult, TaskStatus
-from morphwheel.core.output_policy import candidate_paths
+from morphwheel.core.formats import OUTPUT_EXTENSION, SNIFF_BYTES, FormatId, sniff
+from morphwheel.core.jobs import CreatedFile, Task, TaskResult, TaskStatus
+from morphwheel.core.output_policy import candidate_paths, folder_candidates
 from morphwheel.engine import file_ops
 from morphwheel.engine.engines import heic_dir
 from morphwheel.engine.integrity import Fingerprint, fingerprint, unchanged
@@ -50,6 +59,7 @@ from morphwheel.logs import elapsed_ms
 from morphwheel.plugins.api import (
     ConversionError,
     EngineMissingError,
+    PasswordProtectedError,
     UnreadableInputError,
     UnsupportedAnimatedError,
 )
@@ -104,11 +114,22 @@ Send = Callable[[ToPool], None]
 
 # --------------------------------------------------------------------------- one task
 class _Context:
-    """The ``ConversionContext`` a converter sees: two paths, the options, a progress sink."""
+    """The ``ConversionContext`` a converter sees: the paths, the options, a progress sink.
 
-    def __init__(self, task: Task, temp: Path, send: Send | None) -> None:
+    Exactly one of ``temp`` (the one output file) and ``folder`` (a fanout target's temp folder,
+    where each output is asked for) is given.
+    """
+
+    def __init__(
+        self,
+        task: Task,
+        temp: Path | None,
+        send: Send | None,
+        folder: file_ops.FolderReservation | None = None,
+    ) -> None:
         self._task = task
         self._temp = temp
+        self._folder = folder
         self._send = send
         self._last = -1.0
 
@@ -117,8 +138,20 @@ class _Context:
         return self._task.source
 
     @property
+    def input_paths(self) -> tuple[Path, ...]:
+        return self._task.sources
+
+    @property
     def output_path(self) -> Path:
-        return self._temp
+        if self._temp is not None:
+            return self._temp
+        assert self._folder is not None
+        return self._folder.files[-1] if self._folder.files else self._folder.next_file()
+
+    def next_output(self) -> Path:
+        if self._folder is None:
+            raise RuntimeError(f"the target {self.target_id!r} has one output: use output_path")
+        return self._folder.next_file()
 
     @property
     def target_id(self) -> str:
@@ -147,40 +180,73 @@ def run_task(
     """Run one task to a ``TaskResult``. Never raises; never leaves a temp or placeholder."""
     start = time.perf_counter_ns()
 
-    def failed(code: ErrorCode, detail: str | None = None, *, intact: bool = True) -> TaskResult:
-        return TaskResult.failure(task, code, detail, intact=intact, duration_ms=elapsed_ms(start))
+    many_in = bool(task.more_sources)
+
+    def failed(
+        code: ErrorCode,
+        detail: str | None = None,
+        *,
+        intact: bool = True,
+        culprit: Path | None = None,
+    ) -> TaskResult:
+        return TaskResult.failure(
+            task,
+            code,
+            detail,
+            intact=intact,
+            duration_ms=elapsed_ms(start),
+            culprit=culprit if many_in else None,  # one input: the source says it already
+        )
 
     spec = plugins.get(task.target.provider)
     if spec is None:
         return failed(ErrorCode.PLUGIN_ERROR, f"no plugin provides {task.target.id!r}")
-    try:
-        fp0 = fingerprint(task.source, hash_limit=task.hash_limit_bytes)
-    except OSError as e:
-        return failed(ErrorCode.UNREADABLE, f"can't read the source: {e.strerror or e}")
+    before: list[Fingerprint] = []
+    for source in task.sources:
+        try:
+            before.append(fingerprint(source, hash_limit=task.hash_limit_bytes))
+        except OSError as e:
+            detail = f"can't read the source: {e.strerror or e}"
+            return failed(ErrorCode.UNREADABLE, detail, culprit=source)
     source_format = task.source_format if task.source_format is not None else _sniff(task.source)
 
+    reservation: file_ops.Reservation | None = None
+    folder: file_ops.FolderReservation | None = None
     try:
-        reservation, used_fallback = _reserve(task, source_format)
+        if task.target.fanout:
+            folder, used_fallback = _reserve_folder(task)
+        else:
+            reservation, used_fallback = _reserve(task, source_format)
     except OSError as e:
         return failed(_disk_code(e), f"can't create the output: {e.strerror or e}")
+    temp = folder.temp if folder is not None else reservation.temp  # type: ignore[union-attr]
     if send is not None:
-        send(Reserved(task.job_id, task.task_id, reservation.temp))
+        send(Reserved(task.job_id, task.task_id, temp))
+
+    def abort() -> None:
+        if reservation is not None:
+            file_ops.abort(reservation)
+        if folder is not None:
+            file_ops.abort_dir(folder)
 
     try:
-        converters.get(spec).convert(_Context(task, reservation.temp, send))
-        if task.target.kind is TargetKind.COMPRESS and _size(reservation.temp) >= fp0.size:
-            file_ops.abort(reservation)
+        context = _Context(task, None if folder is not None else temp, send, folder)
+        converters.get(spec).convert(context)
+        if task.target.kind is TargetKind.COMPRESS and _size(temp) >= before[0].size:
+            abort()
             return failed(ErrorCode.NOT_SMALLER, "the output isn't smaller than the source")
-        verdict = _verify_source(task, fp0)
-        if verdict is not None:
-            file_ops.abort(reservation)
-            return failed(ErrorCode.SOURCE_CHANGED, verdict, intact=False)
-        created = file_ops.commit(reservation, source=task.source)
+        for source, fp0 in zip(task.sources, before, strict=True):
+            verdict = _verify_source(source, fp0, task.hash_limit_bytes)
+            if verdict is not None:
+                abort()
+                return failed(ErrorCode.SOURCE_CHANGED, verdict, intact=False, culprit=source)
+        created = _commit(task, reservation, folder, source_format)
     except BaseException as e:  # every failure ends the same way: abort, then report
-        file_ops.abort(reservation)
+        abort()
         if isinstance(e, KeyboardInterrupt | SystemExit):
             raise
-        return failed(*_error_code(e))
+        named = getattr(e, "input_path", None) if isinstance(e, ConversionError) else None
+        return failed(*_error_code(e), culprit=named if named in task.sources else None)
     return TaskResult(
         task.job_id,
         task.task_id,
@@ -200,10 +266,14 @@ def _error_code(e: BaseException) -> tuple[ErrorCode, str]:
         return ErrorCode.UNSUPPORTED_ANIMATED, str(e)
     if isinstance(e, EngineMissingError):
         return ErrorCode.ENGINE_MISSING, str(e)
+    if isinstance(e, PasswordProtectedError):
+        return ErrorCode.PASSWORD_PROTECTED, str(e)
     if isinstance(e, ConversionError | PluginLoadError):
         return ErrorCode.PLUGIN_ERROR, str(e)
     if isinstance(e, file_ops.EmptyOutputError):
         return ErrorCode.PLUGIN_ERROR, "the converter produced no output"
+    if isinstance(e, file_ops.StrayOutputError):
+        return ErrorCode.PLUGIN_ERROR, f"the converter wrote a file it didn't ask for: {e}"
     if isinstance(e, OSError):
         return _disk_code(e), f"{type(e).__name__}: {e}"
     if isinstance(e, MemoryError):
@@ -225,10 +295,42 @@ def _reserve(task: Task, source_format: FormatId | None) -> tuple[file_ops.Reser
     ), True
 
 
-def _verify_source(task: Task, before: Fingerprint) -> str | None:
+def _reserve_folder(task: Task) -> tuple[file_ops.FolderReservation, bool]:
+    """The temp folder of a fanout task: beside the source, else in the fallback folder."""
+    try:
+        return file_ops.reserve_dir(folder_candidates(task.source)), False
+    except PermissionError:
+        pass
+    task.fallback_dir.mkdir(parents=True, exist_ok=True)
+    return file_ops.reserve_dir(folder_candidates(task.source, task.fallback_dir)), True
+
+
+def _commit(
+    task: Task,
+    reservation: file_ops.Reservation | None,
+    folder: file_ops.FolderReservation | None,
+    source_format: FormatId | None,
+) -> CreatedFile:
+    if folder is None:
+        assert reservation is not None
+        return file_ops.commit(reservation, source=task.source)
+    assert task.target.output_format is not None  # a fanout target is a conversion
+    # Where the temp folder is, is where the outputs go (beside the source, or the fallback).
+    directory = folder.temp.parent
+    return file_ops.commit_dir(
+        folder,
+        source=task.source,
+        file_candidates=candidate_paths(
+            task.source, task.target, directory, source_format=source_format
+        ),
+        extension=OUTPUT_EXTENSION[task.target.output_format],
+    )
+
+
+def _verify_source(source: Path, before: Fingerprint, hash_limit: int) -> str | None:
     """``None`` when the source is intact, else what differs (for the log)."""
     try:
-        after = fingerprint(task.source, hash_limit=task.hash_limit_bytes)
+        after = fingerprint(source, hash_limit=hash_limit)
     except OSError as e:
         return f"the source can't be read after the conversion: {e.strerror or e}"
     if unchanged(before, after):

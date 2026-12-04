@@ -14,6 +14,7 @@ class ErrorCode(StrEnum):
     UNREADABLE = "unreadable"  # the input can't be decoded (damaged, or not what its name says)
     UNSUPPORTED_ANIMATED = "unsupported_animated"  # animated images are out of MVP scope
     ENGINE_MISSING = "engine_missing"  # e.g. HEIC support is not installed (A6)
+    PASSWORD_PROTECTED = "password_protected"  # the file opens only with a password (S16)
     NOT_SMALLER = "not_smaller"  # Compress produced nothing smaller, so the output was discarded
     WRITE_FAILED = "write_failed"
     NO_SPACE = "no_space"
@@ -34,6 +35,7 @@ SEVERITY: Mapping[ErrorCode, Severity] = MappingProxyType(
         ErrorCode.UNREADABLE: Severity.ERROR,
         ErrorCode.UNSUPPORTED_ANIMATED: Severity.ERROR,
         ErrorCode.ENGINE_MISSING: Severity.ERROR,
+        ErrorCode.PASSWORD_PROTECTED: Severity.ERROR,
         ErrorCode.NOT_SMALLER: Severity.INFO,
         ErrorCode.WRITE_FAILED: Severity.ERROR,
         ErrorCode.NO_SPACE: Severity.ERROR,

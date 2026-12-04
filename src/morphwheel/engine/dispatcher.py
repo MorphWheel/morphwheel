@@ -10,6 +10,12 @@ Rules:
 - **One task per file; same-format files are skipped** (U2): a file already in the target format
   gets a ``SKIPPED`` result without a worker. The plan showed the slot as enabled with a skip count;
   this is where the count is honored.
+- **Each file goes to the converter that takes it** (S16). An action may be served by two
+  bundled plugins ("PDF": images by one, documents by another); ``Catalog.route`` picks the
+  member per file, and a task always carries that member, never the merged view.
+- **Combine is one task for all the files** (S16, DC-9), in the request's order: the first file
+  is the task's source and names the output. Fewer than ``COMBINE_MIN_FILES`` files is nothing
+  to do, and the job finishes at once. ``JobResult.input_count`` keeps the number of files.
 - **The sniffed format travels as a hint** (``Task.source_format``) when the wheel's sniff ran;
   otherwise the worker reads the header itself.
 - **The job is finished when every task has a result**, including those the pool produced itself
@@ -28,7 +34,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
 
-from morphwheel.core.catalog import Catalog, Target, Verdict
+from morphwheel.core.catalog import COMBINE_MIN_FILES, Catalog, Target, TargetKind, Verdict
+from morphwheel.core.errors import ErrorCode
+from morphwheel.core.formats import FileInfo
 from morphwheel.core.jobs import DropRequest, JobResult, Task, TaskResult, TaskStatus
 from morphwheel.engine.worker_pool import WorkerPool
 
@@ -37,8 +45,9 @@ log = logging.getLogger("morphwheel.engine.dispatcher")
 
 @dataclass
 class _Job:
-    target: Target
-    expected: int
+    target: Target  # the action as the wheel showed it (the merged view, if it has members)
+    expected: int  # results to wait for: one per file, or one for a whole Combine
+    input_count: int  # the files that were dropped
     results: dict[int, TaskResult] = field(default_factory=dict)
 
     @property
@@ -93,40 +102,79 @@ class JobDispatcher(QObject):
             log.error("drop for an unknown target %r; ignored", request.target_id)
             return ""
         job_id = secrets.token_hex(4)
-        job = _Job(target, expected=len(request.files))
+        if target.kind is TargetKind.COMBINE:
+            tasks, ready = self._combine(job_id, request)
+        else:
+            tasks, ready = self._per_file(job_id, target, request.files)
+        job = _Job(target, expected=len(tasks) + len(ready), input_count=len(request.files))
         self._jobs[job_id] = job
-        skipped: list[TaskResult] = []
-        tasks: list[Task] = []
-        for task_id, info in enumerate(request.files):
-            if Catalog.classify(info, target) is Verdict.SKIP:
-                skipped.append(TaskResult(job_id, task_id, info.path, TaskStatus.SKIPPED))
-                continue
-            tasks.append(
-                Task(
-                    job_id,
-                    task_id,
-                    info.path,
-                    target,
-                    self._fallback_dir,
-                    self._options,
-                    source_format=info.format if info.sniffed else None,
-                )
-            )
         log.info(
-            "job %s: %d file(s) -> %s (%d skipped)",
+            "job %s: %d file(s) -> %s (%d skipped)",  # tools/wheel_driver.py reads this line
             job_id,
             len(request.files),
             target.id,
-            len(skipped),
+            sum(1 for r in ready if r.status is TaskStatus.SKIPPED),
         )
         self.job_started.emit(job_id, len(request.files))
         for task in tasks:
             self._pool.run(task, self._task_done.emit)  # a stopped pool fails the task itself
-        for result in skipped:
+        for result in ready:
             self._record(result)
-        if not request.files:
+        if not job.expected:
             self._finish(job_id)
         return job_id
+
+    def _task(
+        self,
+        job_id: str,
+        task_id: int,
+        info: FileInfo,
+        member: Target,
+        more: tuple[Path, ...] = (),
+    ) -> Task:
+        return Task(
+            job_id,
+            task_id,
+            info.path,
+            member,
+            self._fallback_dir,
+            self._options,
+            source_format=info.format if info.sniffed else None,
+            more_sources=more,
+        )
+
+    def _per_file(
+        self, job_id: str, target: Target, files: tuple[FileInfo, ...]
+    ) -> tuple[list[Task], list[TaskResult]]:
+        """One task per file, and the results that need no worker (skipped, no converter)."""
+        tasks: list[Task] = []
+        ready: list[TaskResult] = []
+        for task_id, info in enumerate(files):
+            if Catalog.classify(info, target) is Verdict.SKIP:
+                ready.append(TaskResult(job_id, task_id, info.path, TaskStatus.SKIPPED))
+                continue
+            member = self._catalog.route(target.id, info.format)
+            if member is None:
+                # The plan disables a slot with such a file, so this is a bug or a stale drop.
+                ready.append(_no_converter(job_id, task_id, info, target))
+                continue
+            tasks.append(self._task(job_id, task_id, info, member))
+        return tasks, ready
+
+    def _combine(self, job_id: str, request: DropRequest) -> tuple[list[Task], list[TaskResult]]:
+        """One task over every file. Too few files: nothing at all (the job is then empty)."""
+        files = request.files
+        if len(files) < COMBINE_MIN_FILES:
+            return [], []
+        first = files[0]
+        member = self._catalog.route(request.target_id, first.format)
+        for info in files:
+            if member is None or info.format not in member.accepts:
+                target = self._catalog.target(request.target_id)
+                assert target is not None
+                return [], [_no_converter(job_id, 0, info, target, first=first.path)]
+        assert member is not None
+        return [self._task(job_id, 0, first, member, tuple(f.path for f in files[1:]))], []
 
     # ----------------------------------------------------------------- results (GUI thread)
     def _on_task_done(self, result: TaskResult) -> None:
@@ -164,6 +212,22 @@ class JobDispatcher(QObject):
     def _finish(self, job_id: str) -> None:
         job = self._jobs.pop(job_id)
         ordered = tuple(job.results[k] for k in sorted(job.results))
-        job_result = JobResult(job_id, job.target, ordered)
+        job_result = JobResult(job_id, job.target, ordered, input_count=job.input_count)
         log.info("job %s finished: %s", job_id, job_result.outcome.value)
         self.job_finished.emit(job_result)
+
+
+def _no_converter(
+    job_id: str, task_id: int, info: FileInfo, target: Target, *, first: Path | None = None
+) -> TaskResult:
+    """A file no member of the action takes. ``first`` is a Combine's first file: the result is
+    the whole task's, and ``info`` is the culprit."""
+    return TaskResult(
+        job_id,
+        task_id,
+        info.path if first is None else first,
+        TaskStatus.FAILED,
+        error=ErrorCode.PLUGIN_ERROR,
+        detail=f"no converter of {target.id!r} takes {info.format or 'this file'}",
+        culprit=None if first is None else info.path,
+    )

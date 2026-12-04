@@ -502,3 +502,31 @@ def test_every_failure_says_what_to_do_next() -> None:
         assert "try again" in update_failed_toast(kind).body.lower()
     for failure in EngineFailure:
         assert "try again" in heic_failed_toast(failure, "raw").body.lower()
+
+
+def test_a_many_file_failure_names_the_file_that_caused_it(tmp_path: Path) -> None:
+    """S16: a Combine has one result for all its files; the toast is about the culprit."""
+    first, third = tmp_path / "a.png", tmp_path / "c.png"
+    locked = TaskResult(
+        "j", 0, first, TaskStatus.FAILED, error=ErrorCode.PASSWORD_PROTECTED, culprit=third
+    )
+    model = toast_for(JobResult("j", JPEG, (locked,), input_count=3))
+    assert model.title == "Couldn't convert c.png"
+    assert "password" in model.body
+    details = next(a for a in model.actions if a.kind is ActionKind.DETAILS)
+    assert str(third) in str(details.payload)
+    assert str(first) not in str(details.payload)
+
+    changed = TaskResult(
+        "j",
+        0,
+        first,
+        TaskStatus.FAILED,
+        error=ErrorCode.SOURCE_CHANGED,
+        source_intact=False,
+        culprit=third,
+    )
+    alert = toast_for(JobResult("j", JPEG, (changed,), input_count=3))
+    assert alert.body.startswith("c.png changed")
+    shown = next(a for a in alert.actions if a.kind is ActionKind.SHOW_IN_FOLDER)
+    assert shown.payload == third  # the file to look at is the one that changed

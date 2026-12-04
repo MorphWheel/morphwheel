@@ -11,3 +11,4 @@ guards can be tested with real worker processes:
 | `sleep` | Sleeps longer than the task timeout (`TIMEOUT`, terminate, respawn). |
 | `tamper` | Appends a byte to the **source** (`SOURCE_CHANGED`: the critical alert, output discarded). |
 | `broken` | Its module raises at import time; the GUI must still list its manifest (R5). |
+| `many` | API 0.2: `join` reads several files into one output, `split` writes several outputs from one file. The input's text tells it how to misbehave (see its docstring). |

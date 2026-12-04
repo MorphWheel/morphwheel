@@ -553,5 +553,7 @@ class WheelWindow(QWidget):
             Reason.IS_SOURCE: self.tr("Already this format"),
             Reason.CONVERT_FIRST: self.tr("Convert first"),
             Reason.NOT_FOR_THESE_FILES: self.tr("Not for these files"),
+            Reason.NEEDS_MORE_FILES: self.tr("Needs two or more files"),
+            Reason.NEEDS_ENGINE: self.tr("Needs Microsoft Office"),
         }
         return texts.get(reason, "") if reason is not None else ""

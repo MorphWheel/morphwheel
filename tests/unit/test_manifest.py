@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from morphwheel.core.catalog import MORE_SLOT, SLOT_ORDER, Catalog, SlotPos, TargetKind
+from morphwheel.core.catalog import MORE_SLOT, SLOT_ORDER, Catalog, Engine, SlotPos, TargetKind
 from morphwheel.core.formats import FileInfo, FormatId
 from morphwheel.plugins.manifest import (
     MAX_MANIFEST_BYTES,
@@ -90,8 +90,11 @@ def test_builtin_location_grants_the_slot_and_the_plain_id() -> None:
     ("declared", "current", "ok"),
     [
         ((0, 1), (0, 1), True),
-        ((0, 2), (0, 1), False),
-        ((0, 1), (0, 2), False),
+        ((0, 2), (0, 1), False),  # written for a newer app
+        ((0, 1), (0, 2), True),  # an older plugin keeps working (S16)
+        ((0, 2), (0, 2), True),
+        ((0, 3), (0, 2), False),
+        ((0, 9), (1, 0), False),
         ((1, 0), (0, 1), False),
         ((1, 0), (1, 3), True),
         ((1, 9), (1, 0), True),
@@ -107,7 +110,11 @@ def test_api_compatibility(declared: tuple[int, int], current: tuple[int, int], 
     [
         (("[plugin]", "[plugin\n"), "TOML"),
         (('id = "com.example.heicpro"', 'id = "Com Example"'), "plugin.id"),
-        (('api = "0.1"', 'api = "0.2"'), "plugin.api"),
+        (('api = "0.1"', 'api = "0.3"'), "plugin.api"),
+        (('api = "0.1"', 'api = "1.0"'), "plugin.api"),
+        (('output = "tiff"', 'output = "tiff"\nfanout = true'), "targets[0].fanout"),  # needs 0.2
+        (('output = "tiff"', 'output = "tiff"\nrequires = "word"'), "targets[0].requires"),
+        (('output = "tiff"', 'kind = "combine"\noutput = "tiff"'), "targets[0].kind"),
         (('api = "0.1"', 'api = "one"'), "plugin.api"),
         (('entry = "heic_pro:Converter"', 'entry = "heic_pro.Converter"'), "plugin.entry"),
         (('name = "HEIC Pro"', 'name = ""'), "plugin.name"),
@@ -135,6 +142,74 @@ def test_missing_targets_and_duplicate_ids() -> None:
         parse(head)
     with pytest.raises(ManifestError, match="unique"):
         parse(GOOD + GOOD[GOOD.index("[[targets]]") :])
+
+
+GOOD_02 = GOOD.replace('api = "0.1"', 'api = "0.2"')
+
+
+def test_api_0_2_declares_many_in_and_many_out() -> None:
+    """S16: combine, fanout and requires. What a 0.1 manifest can say is unchanged."""
+    (plain,) = parse(GOOD_02).targets
+    assert (plain.kind, plain.fanout, plain.requires) == (TargetKind.CONVERT, False, None)
+    assert parse(GOOD_02).plugin.api == (0, 2)
+
+    (pages,) = parse(GOOD_02.replace('output = "tiff"', 'output = "tiff"\nfanout = true')).targets
+    assert pages.fanout
+
+    (office,) = parse(
+        GOOD_02.replace('output = "tiff"', 'output = "tiff"\nrequires = "word"')
+    ).targets
+    assert office.requires is Engine.WORD
+
+    combine = GOOD_02.replace('output = "tiff"', 'kind = "combine"\noutput = "pdf"').replace(
+        'accepts = ["heic", "jpeg"]', 'accepts = ["jpeg", "pdf"]'
+    )
+    (joined,) = parse(combine).targets
+    assert joined.kind is TargetKind.COMBINE
+    assert joined.output_format is FormatId.PDF
+    assert FormatId.PDF in joined.accepts  # PDFs go into one PDF: only convert forbids this
+    assert joined.slot is None  # still third-party: no slot
+
+
+@pytest.mark.parametrize(
+    ("edit", "field"),
+    [
+        (('output = "tiff"', 'output = "tiff"\nfanout = "yes"'), "targets[0].fanout"),
+        (('output = "tiff"', 'kind = "compress"\nfanout = true'), "targets[0].fanout"),
+        (
+            ('output = "tiff"', 'kind = "combine"\noutput = "pdf"\nfanout = true'),
+            "targets[0].fanout",
+        ),
+        (('output = "tiff"', 'output = "tiff"\nrequires = "libreoffice"'), "targets[0].requires"),
+        (('output = "tiff"', 'kind = "combine"'), "targets[0].output"),
+        (('accepts = ["heic", "jpeg"]', 'accepts = ["heic", "tiff"]'), "targets[0].accepts"),
+    ],
+)
+def test_invalid_0_2_manifests_name_the_field(edit: tuple[str, str], field: str) -> None:
+    with pytest.raises(ManifestError, match=field.replace("[", r"\[").replace("]", r"\]")):
+        parse(GOOD_02.replace(*edit))
+
+
+def test_two_bundled_plugins_may_share_an_id_and_the_catalog_merges_them() -> None:
+    """The "pdf" action: images from one plugin, documents from another (S16)."""
+    images = GOOD_02.replace('id = "tiff"', 'id = "pdf"').replace(
+        'output = "tiff"', 'output = "pdf"'
+    )
+    documents = (
+        images.replace('id = "com.example.heicpro"', 'id = "office"')
+        .replace('accepts = ["heic", "jpeg"]', 'accepts = ["docx"]')
+        .replace('label = "TIFF"', 'label = "TIFF"\nrequires = "word"')
+    )
+    a, b = parse(images, builtin=True).targets[0], parse(documents, builtin=True).targets[0]
+    assert a.id == b.id == "pdf"
+    catalog = Catalog.of([a, b])
+    merged = catalog.target("pdf")
+    assert merged is not None
+    assert merged.accepts == {FormatId.HEIC, FormatId.JPEG, FormatId.DOCX}
+    assert catalog.route("pdf", FormatId.DOCX) is b
+    assert catalog.route("pdf", FormatId.JPEG) is a
+    # Third-party ids are namespaced, so they can never land in someone else's action.
+    assert parse(images).targets[0].id == "com.example.heicpro:pdf"
 
 
 def test_compress_target_has_no_output() -> None:

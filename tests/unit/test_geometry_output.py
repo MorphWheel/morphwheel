@@ -26,7 +26,9 @@ from morphwheel.core.geometry import (
 from morphwheel.core.output_policy import (
     MAX_COLLISION_SUFFIX,
     candidate_paths,
+    folder_candidates,
     output_directory,
+    page_name,
 )
 
 M = WheelGeometry()
@@ -188,3 +190,85 @@ def test_output_directory_fallback() -> None:
         fallback,
         True,
     )
+
+
+# --------------------------------------------------------------------------- S16: combine, folders
+
+COMBINE = Target(
+    "combine", "Combine", TargetKind.COMBINE, FormatId.PDF, frozenset({FormatId.PNG}), "p"
+)
+PDF = Target("pdf", "PDF", TargetKind.CONVERT, FormatId.PDF, frozenset({FormatId.DOCX}), "p")
+
+
+def test_combine_is_named_after_the_first_file() -> None:
+    src = Path(r"C:\x\scan 1.png")
+    names = [p.name for p in islice(candidate_paths(src, COMBINE, source_format=FormatId.PNG), 3)]
+    assert names == [
+        "scan 1 (combined).pdf",
+        "scan 1 (combined) (1).pdf",
+        "scan 1 (combined) (2).pdf",
+    ]
+    # A PDF combined with others can't be proposed over itself either: the tag keeps it apart.
+    first_pdf = Path(r"C:\x\a.pdf")
+    assert next(candidate_paths(first_pdf, COMBINE, source_format=FormatId.PDF)).name == (
+        "a (combined).pdf"
+    )
+
+
+def test_a_document_extension_is_cut_like_an_image_one() -> None:
+    src = Path(r"C:\x\Report v1.2.docx")
+    assert next(candidate_paths(src, PDF, source_format=FormatId.DOCX)).name == "Report v1.2.pdf"
+
+
+def test_folder_candidates() -> None:
+    src = Path(r"C:\x\report.pdf")
+    names = [p.name for p in islice(folder_candidates(src), 3)]
+    assert names == ["report", "report (1)", "report (2)"]
+    assert next(folder_candidates(src)).parent == src.parent
+    assert len(list(folder_candidates(src))) == MAX_COLLISION_SUFFIX + 1
+    assert next(folder_candidates(src, Path(r"C:\dl\Morphwheel"))) == Path(
+        r"C:\dl\Morphwheel\report"
+    )
+
+
+def test_a_folder_is_never_proposed_at_the_sources_own_path() -> None:
+    bare = Path(r"C:\x\Report")  # a PDF with no extension: its folder can't have its name
+    assert next(folder_candidates(bare)) == Path(r"C:\x\Report (1)")
+    dotted = Path(r"C:\x\Dr. Who")  # ". Who" is not an extension, so the whole name is the stem
+    assert next(folder_candidates(dotted)) == Path(r"C:\x\Dr. Who (1)")
+
+
+@pytest.mark.parametrize(
+    ("index", "total", "expected"),
+    [
+        (1, 1, "page 001.jpg"),
+        (12, 40, "page 012.jpg"),
+        (999, 999, "page 999.jpg"),
+        (7, 1000, "page 0007.jpg"),  # the digits grow, so the names still sort in page order
+        (1000, 1000, "page 1000.jpg"),
+    ],
+)
+def test_page_name(index: int, total: int, expected: str) -> None:
+    assert page_name(index, total, ".jpg") == expected
+
+
+def test_page_names_sort_in_page_order() -> None:
+    for total in (9, 10, 999, 1000, 1234):
+        names = [page_name(i, total, ".png") for i in range(1, total + 1)]
+        assert names == sorted(names)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("scan .pdf", "scan"),  # Windows would drop the space anyway: ask for the real name
+        ("scan...pdf", "scan"),
+        ("v1.0 .pdf", "v1.0"),
+        (" . .pdf", "pages"),
+    ],
+)
+def test_a_folder_name_never_ends_with_a_space_or_a_dot(name: str, expected: str) -> None:
+    first = next(folder_candidates(Path("C:/x") / name))
+    assert first == Path("C:/x") / expected
+    second = next(islice(folder_candidates(Path("C:/x") / name), 1, None))
+    assert second == Path("C:/x") / f"{expected} (1)"

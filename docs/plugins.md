@@ -49,7 +49,9 @@ calls `convert` once per file.
 | Member | What it is |
 |---|---|
 | `ctx.input_path` | The source file. Read it; never write to it, rename it or delete it. |
+| `ctx.input_paths` | API 0.2. Every source file, in order; one element unless the target is a `combine` (see *Several files in, several files out*). |
 | `ctx.output_path` | A temporary file Morphwheel created, empty. Write your result there and nowhere else. Morphwheel renames it to its final name afterwards: the source's name with the output's extension (` (compressed)` for a compress target; ` (1)`, ` (2)` on a clash), beside the source, or in `Downloads\Morphwheel` when nothing can be created beside the source (a read-only folder, Controlled Folder Access). |
+| `ctx.next_output()` | API 0.2, `fanout` targets only. A new empty temporary file for the next output; raises `RuntimeError` for any other target. |
 | `ctx.target_id` | The target's id as you declared it in `plugin.toml` (`"bmp"` in the sample), for a converter with several targets. |
 | `ctx.options` | The user's presets, the same mapping for every plugin: `jpeg_quality`, `webp_quality`, `avif_quality`, `compress_longest_side`, `compress_quality`. Read-only; read them or ignore them. |
 | `ctx.progress(fraction)` | Optional. `0.0` to `1.0`; call it for long conversions. It never raises and it is cheap: only steps of 0.05 are passed on, so not every call shows. |
@@ -63,6 +65,7 @@ the log needs, without file paths:
 | `UnreadableInputError` | The input can't be decoded: damaged, truncated, not what its extension says | The file couldn't be read. |
 | `UnsupportedAnimatedError` | The input is an animated image (out of scope in v0.1) | Animated images aren't supported. |
 | `EngineMissingError` | Meant for the HEIC engine: the toast names HEIC, so for anything else raise `ConversionError` | HEIC support isn't installed. |
+| `PasswordProtectedError` | API 0.2. The input opens only with a password. Morphwheel never asks for one | The file is protected with a password. Remove the password, then try again. |
 | `ConversionError` | Anything else you expected | The converter reported an error. |
 
 Any other exception is a plugin error too ("The converter reported an error."), with the
@@ -78,8 +81,10 @@ path is the app's own environment plus your folder, appended last.
 `plugin.toml` only; your module is imported the first time a file is dropped on one of your
 targets. A crash takes down that worker and the file fails as "worker crashed"; the app and the
 other workers carry on. A conversion has 120 seconds; after that the worker is replaced and the
-file fails as "The conversion took too long and was stopped." Before and after every conversion,
-Morphwheel fingerprints the source (size, modification time, file id, and a hash for sources up
+file fails as "The conversion took too long and was stopped." Each `ctx.progress` call that is
+passed on restarts those 120 seconds, up to 20 minutes in all, so a long document that reports
+its pages is not stopped while it is working. Before and after every conversion,
+Morphwheel fingerprints every source (size, modification time, file id, and a hash for sources up
 to 64 MB); if anything changed, the output is discarded and the user gets a persistent alert.
 That is the guard against a converter that touches its input, yours included.
 
@@ -100,17 +105,67 @@ output = "bmp"                        # the output format (see below)
 accepts = ["png", "jpeg", "webp", "gif", "tiff"]   # the input formats it takes
 ```
 
-- **Formats** are `jpeg`, `png`, `webp`, `avif`, `heic`, `bmp`, `tiff`, `gif`, `ico`, `pdf`. A
+- **Formats** are `jpeg`, `png`, `webp`, `avif`, `heic`, `bmp`, `tiff`, `gif`, `ico`, `pdf`, and
+  the document formats `docx`, `doc`, `rtf`, `xlsx`, `xls`, `csv`, `pptx`, `ppt`. A
   `convert` target names its `output`, and `accepts` must not include it. Morphwheel decides which
   files a target can take from `accepts`, and shows the target disabled for the rest.
 - **`kind = "compress"`** makes a target that keeps the input format and has no `output`;
   Morphwheel discards the result if it isn't smaller than the source.
-- **`api`** is `MAJOR.MINOR`. While the major is 0, both must match the app's (`0.1` today); from
-  1.0 on, only the major must match. A mismatch shows the plugin as broken, with the reason.
+- **`api`** is `MAJOR.MINOR`, the version the converter was written against. The major must match
+  the app's. While the major is 0, the minor may be the app's (`0.2` today) or an older one: a
+  `0.1` plugin runs unchanged. A newer minor, or another major, shows the plugin as broken, with
+  the reason. What 0.2 added (`kind = "combine"`, `fanout`, `requires`) needs `api = "0.2"`.
 - **`slot`** is honored only for Morphwheel's bundled plugin. Third-party targets live in the More
   arc, in the order the user sets on the Plugins page; the arc shows the first six targets.
 - **Target ids are namespaced** for you: your `bmp` is `sample_plugin:bmp` to the app, so two
   plugins can both offer a `tiff`.
+
+## Several files in, several files out (API 0.2)
+
+Declare `api = "0.2"` to use these.
+
+**Several files into one** is a target with `kind = "combine"`:
+
+```toml
+[[targets]]
+id = "join"
+label = "Join"
+kind = "combine"
+output = "pdf"
+accepts = ["jpeg", "png", "pdf"]      # a combine target may accept its own output format
+```
+
+`convert` is called once for the whole drop. `ctx.input_paths` holds every file in the order they
+go into the output; write the one result to `ctx.output_path`. It is named after the first file,
+`<name> (combined).pdf`, beside it. The target is enabled only for two or more files. When one
+input is the reason for a failure, say which, so the toast can name it:
+
+```python
+raise UnreadableInputError("The file couldn't be read", input_path=path)
+```
+
+Every input is fingerprinted before and after, as a single source is.
+
+**One file into several** is a `convert` target with `fanout = true`:
+
+```toml
+[[targets]]
+id = "pages"
+label = "Pages"
+output = "png"
+fanout = true
+accepts = ["pdf"]
+```
+
+Call `ctx.next_output()` once per output, in order, and write each file it returns. One output
+becomes a file, as for any conversion. Several become a new folder beside the source, named after
+it (`report`, then `report (1)`…), holding `page 001.png`, `page 002.png`… The folder appears only
+when everything in it is finished, and an existing folder is never merged into. A file that was
+asked for and left empty fails the whole conversion, and so does asking for none.
+
+**`requires`** (`"word"`, `"excel"`, `"powerpoint"`) names an application the target drives. It is
+used by Morphwheel's own document targets; the wheel shows such a target disabled, with the
+reason, on a PC without that application.
 
 ## One module or one package, in its own folder
 

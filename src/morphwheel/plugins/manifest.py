@@ -11,10 +11,17 @@ Rules:
   More arc (U2, U3), which ``core.catalog`` enforces again.
 - **Target ids.** Builtin targets keep their plain id (``"jpeg"``). Third-party targets are
   namespaced ``"<plugin id>:<target id>"`` so two plugins can both offer ``"tiff"``.
-- **API compatibility.** ``api = "MAJOR.MINOR"``. While the API major is 0, major and minor must
-  match ``plugins.api.API_VERSION``; from 1.0 on, only the major must match.
+- **API compatibility.** ``api = "MAJOR.MINOR"``. The major must match
+  ``plugins.api.API_VERSION``. While the major is 0, the minor may be the current one or an older
+  one (a 0.1 plugin runs unchanged under 0.2); from 1.0 on, any minor is accepted.
+- **What 0.2 added needs ``api = "0.2"``:** ``kind = "combine"``, ``fanout = true`` and
+  ``requires``. A manifest that declares 0.1 and uses one of them is refused, naming the field.
 - **Formats are ``FormatId`` values** (``"jpeg"``, ``"heic"``…), the same vocabulary as the core.
-  ``output`` names the output format of a ``convert`` target; a ``compress`` target has none.
+  ``output`` names the output format of a ``convert`` or ``combine`` target; a ``compress``
+  target has none. A ``combine`` target may accept its own output format (PDFs into one PDF).
+- **One id, two bundled plugins.** Inside a manifest target ids are unique. Two *builtin*
+  manifests may both declare an id (``"pdf"`` from images and from documents): ``core.catalog``
+  merges them into one action and refuses them if they disagree.
 - A manifest that fails validation raises :class:`ManifestError` with the field that failed; the
   plugin is then skipped (S6 shows it as broken in the settings).
 """
@@ -28,7 +35,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from morphwheel.core.catalog import SlotPos, Target, TargetKind
+from morphwheel.core.catalog import Engine, SlotPos, Target, TargetKind
 from morphwheel.core.formats import FormatId
 from morphwheel.plugins.api import API_VERSION
 from morphwheel.plugins.loader import top_module
@@ -41,6 +48,7 @@ _PLUGIN_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _TARGET_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _ENTRY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$")
 _API = re.compile(r"^(\d+)\.(\d+)$")
+MANY_FILES_API = (0, 2)  # the first API with combine, fanout and requires
 
 
 class ManifestError(ValueError):
@@ -65,9 +73,9 @@ class Manifest:
 
 
 def api_compatible(declared: tuple[int, int], current: tuple[int, int] = API_VERSION) -> bool:
-    if current[0] == 0:
-        return declared == current
-    return declared[0] == current[0]
+    if declared[0] != current[0]:
+        return False
+    return current[0] != 0 or declared[1] <= current[1]
 
 
 # --------------------------------------------------------------------------- parsing
@@ -83,7 +91,7 @@ def parse_manifest(text: str, *, directory: Path, is_builtin: bool) -> Manifest:
     for index, raw in enumerate(raw_targets):
         if not isinstance(raw, dict):
             raise ManifestError(f"targets[{index}]: a table is required")
-    targets = tuple(_target(t, plugin.id, is_builtin, i) for i, t in enumerate(raw_targets))
+    targets = tuple(_target(t, plugin, is_builtin, i) for i, t in enumerate(raw_targets))
     ids = [t.id for t in targets]
     if len(ids) != len(set(ids)):
         raise ManifestError("targets: ids must be unique")
@@ -178,8 +186,18 @@ def _plugin(table: Mapping[str, object], *, is_builtin: bool) -> PluginInfo:
     )
 
 
-def _target(table: Mapping[str, object], plugin_id: str, is_builtin: bool, index: int) -> Target:
+def _target(
+    table: Mapping[str, object], plugin: PluginInfo, is_builtin: bool, index: int
+) -> Target:
     where = f"targets[{index}]"
+    plugin_id = plugin.id
+    many_files = plugin.api >= MANY_FILES_API
+
+    def needs_many_files(field: str) -> None:
+        if not many_files:
+            needed = ".".join(map(str, MANY_FILES_API))
+            raise ManifestError(f'{where}.{field}: needs plugin.api = "{needed}" or newer')
+
     tid = _string(table, "id", where=where, maxlen=32)
     if not _TARGET_ID.match(tid):
         raise ManifestError(f"{where}.id: lowercase letters, digits, '_' and '-' only")
@@ -187,9 +205,11 @@ def _target(table: Mapping[str, object], plugin_id: str, is_builtin: bool, index
     kind = _enum(table.get("kind", "convert"), TargetKind, f"{where}.kind")
     output_raw = table.get("output")
     output: FormatId | None = None
-    if kind is TargetKind.CONVERT:
+    if kind is TargetKind.COMBINE:
+        needs_many_files("kind")
+    if kind is not TargetKind.COMPRESS:
         if output_raw is None:
-            raise ManifestError(f"{where}.output: a convert target needs an output format")
+            raise ManifestError(f"{where}.output: a {kind.value} target needs an output format")
         output = _enum(output_raw, FormatId, f"{where}.output")
     elif output_raw is not None:
         raise ManifestError(f"{where}.output: a compress target keeps the input format")
@@ -197,8 +217,20 @@ def _target(table: Mapping[str, object], plugin_id: str, is_builtin: bool, index
     if not isinstance(accepts_raw, list) or not accepts_raw:
         raise ManifestError(f"{where}.accepts: a non-empty list of formats is required")
     accepts = frozenset(_enum(f, FormatId, f"{where}.accepts") for f in accepts_raw)
-    if output is not None and output in accepts:
-        raise ManifestError(f"{where}.accepts: must not include the output format {output.value}")
+    if kind is TargetKind.CONVERT and output in accepts:
+        raise ManifestError(f"{where}.accepts: must not include the output format {output}")
+    fanout = table.get("fanout", False)
+    if not isinstance(fanout, bool):
+        raise ManifestError(f"{where}.fanout: true or false is required")
+    if fanout:
+        needs_many_files("fanout")
+        if kind is not TargetKind.CONVERT:
+            raise ManifestError(f"{where}.fanout: only a convert target can give several files")
+    requires: Engine | None = None
+    requires_raw = table.get("requires")
+    if requires_raw is not None:
+        needs_many_files("requires")
+        requires = _enum(requires_raw, Engine, f"{where}.requires")
     slot: SlotPos | None = None
     slot_raw = table.get("slot")
     if slot_raw is not None:
@@ -215,10 +247,14 @@ def _target(table: Mapping[str, object], plugin_id: str, is_builtin: bool, index
         provider=plugin_id,
         is_builtin=is_builtin,
         slot=slot,
+        fanout=fanout,
+        requires=requires,
     )
 
 
-def _enum[E: (TargetKind, FormatId, SlotPos)](value: object, enum: type[E], where: str) -> E:
+def _enum[E: (TargetKind, FormatId, SlotPos, Engine)](
+    value: object, enum: type[E], where: str
+) -> E:
     if not isinstance(value, str):
         raise ManifestError(f"{where}: a string is required")
     try:
