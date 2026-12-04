@@ -339,10 +339,11 @@ def test_the_arc_note_counts_the_overflow(window: SettingsWindow) -> None:
     )
     discovery = Discovery((builtin_manifest(), many), (), Path("C:/plugins"))  # type: ignore[arg-type]
     window.set_plugins(build_registry(discovery, PluginPrefs(enabled=("many",))))
-    assert window.arc_note.text() == "1 enabled format left out of the wheel's More menu."
+    # Seven of the plugin's and ICO (bundled, in the menu since DC-6) compete for six places.
+    assert window.arc_note.text() == "2 enabled formats left out of the wheel's More menu."
     discovery = Discovery((builtin_manifest(), many, SAMPLE), (), Path("C:/plugins"))  # type: ignore[arg-type]
     window.set_plugins(build_registry(discovery, PluginPrefs(enabled=("many", "sample"))))
-    assert window.arc_note.text() == "3 enabled formats left out of the wheel's More menu."
+    assert window.arc_note.text() == "4 enabled formats left out of the wheel's More menu."
 
 
 def test_checking_a_row_asks_and_unchecking_writes(
@@ -703,3 +704,27 @@ def test_about_offers_the_update_and_the_logs(window: SettingsWindow) -> None:
     assert asked == ["update", "logs"]
     window.set_update_available(False)
     assert window.update_button.isHidden()
+
+
+def test_the_page_resolution_is_a_setting_within_its_range(
+    window: SettingsWindow, store: SettingsStore, saves: list[Settings]
+) -> None:
+    """RD-70: the resolution of a PDF's pages as images, 50 to 600 dpi, 150 unless changed."""
+    from morphwheel.settings.model import PAGE_DPI_RANGE, Pdf
+
+    assert window.page_dpi.value() == 150
+    assert window.page_dpi.text() == "150 dpi"
+    assert (window.page_dpi.minimum(), window.page_dpi.maximum()) == PAGE_DPI_RANGE == (50, 600)
+    assert window.page_dpi.accessibleName() == "Page resolution"
+    assert not window.page_dpi.toolTip()
+    window.page_dpi.setValue(300)
+    assert store.settings.pdf == Pdf(150)  # typing is not a save
+    window.page_dpi.editingFinished.emit()
+    assert store.settings.pdf == Pdf(300)
+    assert len(saves) == 1
+    assert load_settings(store.path).settings.pdf == Pdf(300)
+    assert store.settings.converter_options()["page_dpi"] == 300
+    window.page_dpi.setValue(5000)  # the control holds the range
+    assert window.page_dpi.value() == 600
+    store.update(pdf=Pdf(72))  # a change from elsewhere shows
+    assert window.page_dpi.value() == 72

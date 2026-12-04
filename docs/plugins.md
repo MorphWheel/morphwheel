@@ -66,6 +66,7 @@ the log needs, without file paths:
 | `UnsupportedAnimatedError` | The input is an animated image (out of scope in v0.1) | Animated images aren't supported. |
 | `EngineMissingError` | Meant for the HEIC engine: the toast names HEIC, so for anything else raise `ConversionError` | HEIC support isn't installed. |
 | `PasswordProtectedError` | API 0.2. The input opens only with a password. Morphwheel never asks for one | The file is protected with a password. Remove the password, then try again. |
+| `TooManyPagesError` | API 0.2. The input has more pages than you take in one conversion. The toast names the limit of the bundled PDF tools (2,000 pages), so raise it only for that limit | The PDF has too many pages. Up to 2,000 pages can be saved as images. |
 | `ConversionError` | Anything else you expected | The converter reported an error. |
 
 Any other exception is a plugin error too ("The converter reported an error."), with the
@@ -121,6 +122,13 @@ accepts = ["png", "jpeg", "webp", "gif", "tiff"]   # the input formats it takes
   arc, in the order the user sets on the Plugins page; the arc shows the first six targets.
 - **Target ids are namespaced** for you: your `bmp` is `sample_plugin:bmp` to the app, so two
   plugins can both offer a `tiff`.
+
+## A picture before the conversion (`Previewer`)
+
+`plugins.api` also defines `Previewer`: a converter with a
+`preview(path, max_side) -> (PNG bytes, page count)` method that shows a file's first page
+and writes nothing. Morphwheel asks its own PDF tools for the pictures in the Combine window.
+It doesn't ask a third-party plugin yet, so implementing it has no effect there today.
 
 ## Several files in, several files out (API 0.2)
 

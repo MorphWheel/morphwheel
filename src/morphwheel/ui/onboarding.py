@@ -32,7 +32,8 @@ ONBOARDING_DELAY_MS = 800  # after the start: the tray icon is there first
 
 def onboarding_toast(trigger_key: TriggerKey) -> ToastModel:
     body = translate(
-        "Onboarding", "Start dragging an image in File Explorer, press %1, and drop it on a format."
+        "Onboarding",
+        "Start dragging an image or a PDF in File Explorer, press %1, and drop it on a slice.",
     ).replace("%1", trigger_key_label(trigger_key))
     body += "\n" + translate(
         "Onboarding", "Its icon is next to the clock, maybe under the ^ arrow."

@@ -23,7 +23,7 @@
 | `platform/` | Win32 through `ctypes`: raw input, the key poller, the window probe, elevation, the shell (Recycle Bin, Explorer), autostart, the single instance | `core`, `logs`; Qt only in the three `QObject` adapters (`raw_input`, `modifier_poller`, `single_instance`) |
 | `engine/` | The worker pool and its supervisors, the worker process, file operations, the integrity guard, undo, the engine registry (HEIC), the dispatcher (the one `QObject` in `engine`) | `core`, `plugins`, `settings`, `logs` |
 | `plugins/` | The public SDK (`api`), the manifest, discovery, the registry, the loader | `core`, `settings`; `api` uses the standard library alone |
-| `builtin/` | The bundled converter (`pillow_images`), written against `plugins.api` like any plugin | `plugins.api`, Pillow |
+| `builtin/` | The bundled converters, written against `plugins.api` like any plugin: `pillow_images` (images) and `pdf_tools` (Combine, an image as a PDF, a PDF's pages as images, and the small pictures of the Combine window) | `plugins.api`, Pillow; pypdf and PDFium in `pdf_tools`, loaded on first use |
 | `ui/` | Qt: the wheel window with its renderer, animator, sniffer and drop guard; toasts; the tray; settings and dialogs; the theme | `core`, `settings`, `i18n`, `engine.undo` (the undo registry behind a toast's button); never `platform`, never the worker side (the pool, the worker, the dispatcher, the engines) |
 | `settings/`, `logs.py`, `i18n/` | Paths, the settings model and store; the rotating log; translation loading | the standard library, `platformdirs` and `tomli_w`; Qt in `i18n` and in `settings/store.py` (its change signal) |
 | `app/` | `Application` and `Controller`: the only modules that know every layer and wire them | everything |

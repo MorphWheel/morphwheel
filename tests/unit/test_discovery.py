@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from morphwheel.plugins import discovery
-from morphwheel.plugins.discovery import BUILTIN_IDS, HELD_BACK, BrokenKind, discover
+from morphwheel.plugins.discovery import BrokenKind, discover
 from morphwheel.plugins.loader import PluginSpec, load_converter
 from morphwheel.plugins.manifest import (
     MANIFEST_NAME,
@@ -80,9 +80,9 @@ def junction(link: Path, target: Path) -> None:
 # --------------------------------------------------------------------------- the builtin
 def test_builtin_only_when_the_user_folder_is_missing(tmp_path: Path) -> None:
     d = discover(tmp_path / "plugins")
-    assert [m.plugin.id for m in d.plugins] == sorted(BUILTIN_IDS - HELD_BACK)
-    assert d.plugins[0].is_builtin
-    assert d.plugins[0].targets == builtin_manifest().targets
+    assert [m.plugin.id for m in d.plugins] == ["pillow_images", "pdf_tools"]
+    assert all(m.is_builtin for m in d.plugins)
+    assert d.by_id()["pillow_images"].targets == builtin_manifest().targets
     assert d.broken == ()
     assert d.user_dir_error is None
     assert d.by_id()["pillow_images"] is d.plugins[0]
@@ -121,7 +121,12 @@ def test_user_plugins_are_found_without_importing_any_of_them(
 
     d = discover(user)
 
-    assert [m.plugin.id for m in d.plugins] == ["pillow_images", "test.broken", "test.canary"]
+    assert [m.plugin.id for m in d.plugins] == [
+        "pillow_images",
+        "pdf_tools",
+        "test.broken",
+        "test.canary",
+    ]
     assert d.broken == ()
     assert not (canary / "IMPORTED").exists()
     assert not {m for m in set(sys.modules) - modules_before if m.endswith("_plugin")}
@@ -184,7 +189,10 @@ def test_broken_plugins_are_reported_with_a_kind_and_a_reason(
     directory = plug(user, folder, manifest)
     with caplog.at_level(logging.WARNING, logger="morphwheel.plugins.discovery"):
         d = discover(user)
-    assert [m.plugin.id for m in d.plugins] == ["pillow_images"]  # never in the usable list
+    assert [m.plugin.id for m in d.plugins] == [
+        "pillow_images",
+        "pdf_tools",
+    ]  # never in the usable list
     (b,) = d.broken
     assert b.directory == directory
     assert b.kind is kind
@@ -235,7 +243,7 @@ def test_ignored_entries_and_a_stray_manifest_at_the_root(tmp_path: Path) -> Non
     user.joinpath("notes.txt").write_text("not a folder", encoding="utf-8")
     user.joinpath(MANIFEST_NAME).write_text(GOOD, encoding="utf-8")
     d = discover(user)
-    assert [m.plugin.id for m in d.plugins] == ["pillow_images"]
+    assert [m.plugin.id for m in d.plugins] == ["pillow_images", "pdf_tools"]
     (b,) = d.broken
     assert b.directory == user
     assert b.kind is K.MISPLACED
@@ -247,8 +255,14 @@ def test_folders_come_in_name_order_case_insensitively(tmp_path: Path) -> None:
     for name in ("b.two", "a.one", "C.three"):
         plug(user, name, GOOD.replace("com.example.tiff", name.lower()))
     d = discover(user)
-    assert [m.plugin.id for m in d.plugins] == ["pillow_images", "a.one", "b.two", "c.three"]
-    assert d.plugins[3].directory.name == "C.three"  # the folder keeps its spelling
+    assert [m.plugin.id for m in d.plugins] == [
+        "pillow_images",
+        "pdf_tools",
+        "a.one",
+        "b.two",
+        "c.three",
+    ]
+    assert d.plugins[4].directory.name == "C.three"  # the folder keeps its spelling
 
 
 def test_a_junction_is_reported_not_followed(tmp_path: Path) -> None:
@@ -257,7 +271,7 @@ def test_a_junction_is_reported_not_followed(tmp_path: Path) -> None:
     user.mkdir()
     junction(user / "com.example.tiff", target)
     d = discover(user)
-    assert [m.plugin.id for m in d.plugins] == ["pillow_images"]
+    assert [m.plugin.id for m in d.plugins] == ["pillow_images", "pdf_tools"]
     (b,) = d.broken
     assert b.kind is K.LINK
     assert b.reason == "the folder is a link; copy the plugin here instead"
@@ -279,14 +293,14 @@ def test_a_plugins_folder_that_is_a_link_is_refused(tmp_path: Path) -> None:
     plug(real, "com.example.tiff")
     junction(tmp_path / "plugins", real)
     d = discover(tmp_path / "plugins")
-    assert [m.plugin.id for m in d.plugins] == ["pillow_images"]
+    assert [m.plugin.id for m in d.plugins] == ["pillow_images", "pdf_tools"]
     assert d.user_dir_error == "the plugins folder is a link; it must be a real folder"
 
 
 def test_a_plugins_path_that_is_a_file_is_reported(tmp_path: Path) -> None:
     (tmp_path / "plugins").write_text("not a folder", encoding="utf-8")
     d = discover(tmp_path / "plugins")
-    assert [m.plugin.id for m in d.plugins] == ["pillow_images"]
+    assert [m.plugin.id for m in d.plugins] == ["pillow_images", "pdf_tools"]
     assert d.user_dir_error == "the plugins path is a file; it must be a folder"
 
 
@@ -304,6 +318,6 @@ def test_a_plugins_folder_that_cannot_be_listed(
 
     monkeypatch.setattr(discovery, "_entries", denied)
     d = discover(user)
-    assert [m.plugin.id for m in d.plugins] == ["pillow_images"]
+    assert [m.plugin.id for m in d.plugins] == ["pillow_images", "pdf_tools"]
     assert d.user_dir_error == "can't list the plugins folder: Access is denied"
     assert d.broken == ()

@@ -13,6 +13,7 @@ from morphwheel.builtin.pdf_tools.options import clamped, jpeg_quality
 from morphwheel.plugins.api import (
     ConversionContext,
     PasswordProtectedError,
+    TooManyPagesError,
     UnreadableInputError,
 )
 
@@ -20,6 +21,7 @@ PAGE_DPI = 150
 PAGE_DPI_RANGE = (50, 600)
 MAX_PAGE_PIXELS = 80_000_000  # a rendered page: about 320 MB as a bitmap
 MAX_PAGE_SIDE = 65_000  # pixels; a JPEG can't be wider or taller than 65 535
+MAX_PAGES = 2000  # a PDF can declare any number of pages; each becomes a file (RD-70)
 _PDFIUM_PASSWORD = 4  # FPDF_ERR_PASSWORD
 
 
@@ -47,6 +49,10 @@ def pages(ctx: ConversionContext, fmt: str) -> None:
                 raise UnreadableInputError("The PDF couldn't be read", input_path=path) from e
             if count == 0:
                 raise UnreadableInputError("The PDF has no pages", input_path=path)
+            if count > MAX_PAGES:  # before the first file is written
+                raise TooManyPagesError(
+                    f"The PDF has {count} pages; the limit is {MAX_PAGES}", input_path=path
+                )
             for index in range(count):
                 image, actual_dpi = _render(document, index, dpi, path)
                 with image:

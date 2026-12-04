@@ -54,7 +54,7 @@ def test_the_sample_plugin_follows_the_rules_and_reaches_the_more_arc(
     assert target.label == "BMP"
     assert target.slot is None  # a third-party target: the More arc, never a fixed slot
     plan = Catalog.of(registry.targets).plan([FileInfo.from_path(Path("photo.png"))])
-    assert [s.target.id for s in plan.more if s.target] == [target.id]
+    assert [s.target.id for s in plan.more if s.target] == ["ico", target.id]
     # The loader accepts it under the folder rule (RD-28), in this process.
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.setattr(loader, "_PLUGIN_DIRS", set())

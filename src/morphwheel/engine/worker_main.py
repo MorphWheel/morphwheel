@@ -60,6 +60,7 @@ from morphwheel.plugins.api import (
     ConversionError,
     EngineMissingError,
     PasswordProtectedError,
+    TooManyPagesError,
     UnreadableInputError,
     UnsupportedAnimatedError,
 )
@@ -109,7 +110,26 @@ class LogEvent:
     record: logging.LogRecord  # prepared: message rendered, no args, no exc_info
 
 
-ToPool = Ready | Reserved | Progress | LogEvent | TaskResult
+@dataclass(frozen=True)
+class Preview:
+    """A request for a small picture of a file (the Combine window). Writes nothing."""
+
+    request_id: int
+    plugin_id: str
+    path: Path
+    max_side: int
+
+
+@dataclass(frozen=True)
+class PreviewResult:
+    request_id: int
+    path: Path
+    png: bytes | None  # None: no picture, and ``detail`` says why (for the log)
+    pages: int = 0
+    detail: str | None = None
+
+
+ToPool = Ready | Reserved | Progress | LogEvent | TaskResult | PreviewResult
 Send = Callable[[ToPool], None]
 
 
@@ -276,6 +296,8 @@ def _error_code(e: BaseException) -> tuple[ErrorCode, str]:
         return ErrorCode.ENGINE_MISSING, str(e)
     if isinstance(e, PasswordProtectedError):
         return ErrorCode.PASSWORD_PROTECTED, str(e)
+    if isinstance(e, TooManyPagesError):
+        return ErrorCode.TOO_MANY_PAGES, str(e)
     if isinstance(e, ConversionError | PluginLoadError):
         return ErrorCode.PLUGIN_ERROR, str(e)
     if isinstance(e, file_ops.EmptyOutputError):
@@ -428,8 +450,37 @@ def worker_loop(conn: object) -> None:
                 send(result)
             except (OSError, ValueError):
                 return
+        elif isinstance(message, Preview):
+            _expose_engines(engines_dir)
+            try:
+                send(run_preview(message, converters, plugins))
+            except (OSError, ValueError):
+                return
         else:
             log.warning("ignoring an unexpected message: %r", type(message).__name__)
+
+
+def run_preview(
+    request: Preview, converters: ConverterCache, plugins: Mapping[str, PluginSpec]
+) -> PreviewResult:
+    """A picture of ``request.path`` from the plugin's ``preview``. Never raises."""
+
+    def none(detail: str) -> PreviewResult:
+        return PreviewResult(request.request_id, request.path, None, detail=detail)
+
+    spec = plugins.get(request.plugin_id)
+    if spec is None:
+        return none(f"no plugin {request.plugin_id!r}")
+    try:
+        make = getattr(converters.get(spec), "preview", None)
+        if make is None:
+            return none(f"{request.plugin_id!r} makes no previews")
+        png, pages = make(request.path, request.max_side)
+    except Exception as e:  # a preview is a courtesy: no failure of it is an error
+        return none(f"{type(e).__name__}: {e}")
+    if not isinstance(png, bytes) or not png:
+        return none("the preview is empty")
+    return PreviewResult(request.request_id, request.path, png, int(pages))
 
 
 def _warm_builtins(

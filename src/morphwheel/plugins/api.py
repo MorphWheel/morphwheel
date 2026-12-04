@@ -91,6 +91,20 @@ class Converter(Protocol):
     def convert(self, ctx: ConversionContext) -> None: ...
 
 
+@runtime_checkable
+class Previewer(Protocol):
+    """A converter that can also show a file before anything is made of it.
+
+    Morphwheel asks its own PDF tools for the pictures in the Combine window. It doesn't
+    ask a third-party plugin yet, so implementing this has no effect there.
+    """
+
+    def preview(self, path: Path, max_side: int) -> tuple[bytes, int]:
+        """``(PNG bytes, page count)`` for the file's first page, at most ``max_side``
+        pixels a side. Writes nothing. Raises :class:`ConversionError` when it can't."""
+        ...
+
+
 class ConversionError(Exception):
     """An expected failure. The toast says so in a fixed sentence; the message goes to the log.
 
@@ -117,3 +131,7 @@ class EngineMissingError(ConversionError):
 
 class PasswordProtectedError(ConversionError):
     """The input opens only with a password (0.2). Morphwheel never asks for one."""
+
+
+class TooManyPagesError(ConversionError):
+    """The input has more pages than the converter takes in one conversion (0.2)."""

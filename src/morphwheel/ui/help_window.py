@@ -164,9 +164,9 @@ class _Step(QWidget):
 def step_texts(key: str) -> tuple[str, str, str]:
     """The three steps, in order: start the drag, press the key, drop on a format."""
     return (
-        translate("Help", "Start dragging an image in File Explorer."),
+        translate("Help", "Start dragging an image or a PDF in File Explorer."),
         translate("Help", "Press %1. The wheel opens at the pointer.").replace("%1", key),
-        translate("Help", "Drop it on a format. A new file appears beside it."),
+        translate("Help", "Drop it on a slice. A new file appears beside it."),
     )
 
 
@@ -218,6 +218,16 @@ class HelpWindow(QWidget):
         )
         self.safe.setWordWrap(True)
         column.addWidget(self.safe)
+
+        self.combine = QLabel(
+            translate(
+                "Help",
+                "Drag several images or PDFs and drop them on Combine to make one PDF. "
+                "A window shows them first, so you can set their order.",
+            )
+        )
+        self.combine.setWordWrap(True)
+        column.addWidget(self.combine)
 
         column.addWidget(self._heading(translate("Help", "If the wheel doesn't appear")))
         self.troubles: list[QLabel] = []

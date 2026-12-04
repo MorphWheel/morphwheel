@@ -44,16 +44,11 @@ kind = "compress"
 accepts = ["jpeg", "png", "webp", "avif"]
 slot = "s"
 
-[[targets]]
-id = "pdf"
-label = "PDF"
-output = "pdf"
-accepts = ["jpeg", "png", "webp", "avif", "heic", "bmp", "tiff", "gif"]
-slot = "sw"
+# An image as a PDF is made by the PDF tools (builtin/pdf_tools, RD-70).
 
 [[targets]]
 id = "ico"
 label = "ICO"
 output = "ico"
 accepts = ["jpeg", "png", "webp", "avif", "heic", "bmp", "tiff", "gif"]
-slot = "w"
+# No slot: ICO is in the More menu since the west slot became Combine (DC-6).

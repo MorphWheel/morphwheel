@@ -15,10 +15,12 @@ from morphwheel.core.catalog import MORE_SLOT, SLOT_ORDER, Catalog, Engine, Slot
 from morphwheel.core.formats import FileInfo, FormatId
 from morphwheel.plugins.manifest import (
     MAX_MANIFEST_BYTES,
+    PDF_TOOLS_PLUGIN_ID,
     Manifest,
     ManifestError,
     api_compatible,
     builtin_manifest,
+    bundled_manifest,
     load_manifest,
     parse_manifest,
 )
@@ -228,13 +230,16 @@ def test_load_manifest_from_disk_and_missing_file(tmp_path: Path) -> None:
 
 
 def test_bundled_manifest_matches_the_slot_map() -> None:
-    """Phase-3 §2.2: seven slotted targets, NW left to More, HEIC accepted everywhere."""
+    """Phase-3 §2.2 as changed by DC-6 and RD-70: five slotted image targets, ICO in the More
+    menu, and west (Combine) and south-west (PDF) left to the PDF tools. HEIC accepted
+    everywhere."""
     m = builtin_manifest()
     assert m.is_builtin
     assert m.plugin.id == "pillow_images"
     assert m.plugin.entry.startswith("morphwheel.builtin.pillow_images.converter:")
     by_slot = {t.slot: t for t in m.targets}
-    assert set(by_slot) == set(SLOT_ORDER) - {MORE_SLOT}
+    assert set(by_slot) == set(SLOT_ORDER) - {MORE_SLOT, SlotPos.W, SlotPos.SW} | {None}
+    assert by_slot[None].id == "ico"
     assert by_slot[SlotPos.N].id == "jpeg"
     assert by_slot[SlotPos.S].kind is TargetKind.COMPRESS
     for t in m.targets:
@@ -242,12 +247,18 @@ def test_bundled_manifest_matches_the_slot_map() -> None:
             assert FormatId.HEIC in t.accepts
             assert t.output_format not in t.accepts
     assert by_slot[SlotPos.S].accepts == {FormatId.JPEG, FormatId.PNG, FormatId.WEBP, FormatId.AVIF}
-    # The same plan the S1/S2 test builders produce.
-    plan = Catalog.of(m.targets).plan([FileInfo.from_path(Path("photo.png"))])
+    # With the PDF tools, the same slots the S1/S2 test builders fill, except west.
+    both = [*m.targets, *bundled_manifest(PDF_TOOLS_PLUGIN_ID).targets]
+    plan = Catalog.of(both).plan([FileInfo.from_path(Path("photo.png"))])
     expected = Catalog.of(BUILTINS).plan([FileInfo.from_path(Path("photo.png"))])
-    assert {p: (s.status, s.target and s.target.id) for p, s in plan.slots.items()} == {
-        p: (s.status, s.target and s.target.id) for p, s in expected.slots.items()
-    }
+    for pos in set(SLOT_ORDER) - {MORE_SLOT, SlotPos.W}:
+        got, want = plan.slots[pos], expected.slots[pos]
+        assert (got.status, got.target and got.target.id) == (
+            want.status,
+            want.target and want.target.id,
+        ), pos
+    assert plan.slots[SlotPos.W].target.id == "combine"  # type: ignore[union-attr]
+    assert [s.target.id for s in plan.more if s.target] == ["ico"]
 
 
 def test_a_bom_is_tolerated_and_a_binary_file_is_a_manifest_error(tmp_path: Path) -> None:

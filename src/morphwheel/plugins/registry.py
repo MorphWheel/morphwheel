@@ -75,8 +75,16 @@ class Registry:
 
     @property
     def more_overflow(self) -> int:
-        """Enabled targets the arc can't show (phase-3 §2.3: the settings say how many)."""
-        return max(0, len(self.arc_targets) - MORE_ARC_MAX)
+        """Enabled targets the arc can't show (phase-3 §2.3: the settings say how many).
+        A bundled target without a slot (ICO) is in the arc first, so it counts."""
+        bundled = sum(
+            1
+            for e in self.entries
+            if e.manifest.is_builtin
+            for t in e.manifest.targets
+            if t.slot is None
+        )
+        return max(0, bundled + len(self.arc_targets) - MORE_ARC_MAX)
 
     @property
     def specs(self) -> tuple[PluginSpec, ...]:

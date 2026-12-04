@@ -112,6 +112,7 @@ from morphwheel.plugins.registry import PluginEntry, Registry
 from morphwheel.settings.model import (
     ANIMATIONS,
     LONGEST_SIDE_RANGE,
+    PAGE_DPI_RANGE,
     QUALITY_RANGE,
     THEMES,
     WHEEL_SIZES,
@@ -700,6 +701,27 @@ class SettingsWindow(QWidget):
         )
         column.addWidget(preset)
 
+        column.addWidget(_section(translate("Settings", "PDF")))
+        pdf = _Card()
+        self.page_dpi = QSpinBox()
+        self.page_dpi.setRange(*PAGE_DPI_RANGE)
+        self.page_dpi.setSingleStep(50)
+        self.page_dpi.setSuffix(translate("Settings", " dpi"))
+        self.page_dpi.setMinimumWidth(CONTROL_MIN_WIDTH)
+        self.page_dpi.setAccessibleName(translate("Settings", "Page resolution"))
+        self.page_dpi.editingFinished.connect(self._on_page_dpi)
+        pdf.add_row(
+            _SettingRow(
+                translate("Settings", "Page resolution"),
+                translate(
+                    "Settings",
+                    "For a PDF's pages saved as JPG or PNG. Higher is sharper and larger.",
+                ),
+                self.page_dpi,
+            )
+        )
+        column.addWidget(pdf)
+
         column.addWidget(_section(translate("Settings", "Formats")))
         formats = _Card()
         heic = QWidget()  # A6: the opt-in engine; the app does the download and tells the state
@@ -1213,6 +1235,8 @@ class SettingsWindow(QWidget):
         if not self.longest_side.hasFocus():  # typing in progress: theirs wins
             self.longest_side.setValue(settings.compress.longest_side)
         self.compress_quality.set_value(settings.compress.quality)
+        if not self.page_dpi.hasFocus():
+            self.page_dpi.setValue(settings.pdf.page_dpi)
 
     def _on_changed(self, settings: Settings) -> None:
         if not self.isVisible():  # nothing to keep in step; showEvent catches up
@@ -1268,6 +1292,9 @@ class SettingsWindow(QWidget):
         if isinstance(row, _SliderRow):
             compress = replace(self._store.settings.compress, **{row.field: value})
             self._store.update(compress=compress)
+
+    def _on_page_dpi(self) -> None:
+        self._store.update(pdf=replace(self._store.settings.pdf, page_dpi=self.page_dpi.value()))
 
     def _on_longest_side(self) -> None:
         compress = replace(self._store.settings.compress, longest_side=self.longest_side.value())

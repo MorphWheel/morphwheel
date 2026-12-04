@@ -14,6 +14,7 @@ from morphwheel.settings.model import (
     TRIGGER_KEYS,
     WHEEL_SIZES,
     Compress,
+    Pdf,
     PluginPrefs,
     Quality,
     Settings,
@@ -45,8 +46,9 @@ def test_defaults_are_the_products() -> None:
 def test_converter_options_use_the_converters_keys() -> None:
     from morphwheel.builtin.pillow_images import converter
 
-    settings = Settings(quality=Quality(1, 2, 3), compress=Compress(4, 5))
+    settings = Settings(quality=Quality(1, 2, 3), compress=Compress(4, 5), pdf=Pdf(300))
     assert settings.converter_options() == {
+        "page_dpi": 300,
         "jpeg_quality": 1,
         "webp_quality": 2,
         "avif_quality": 3,
@@ -58,6 +60,7 @@ def test_converter_options_use_the_converters_keys() -> None:
         **{f"{fmt}_quality": q for fmt, q in converter.QUALITY.items()},
         "compress_longest_side": converter.COMPRESS_LONGEST_SIDE,
         "compress_quality": converter.COMPRESS_QUALITY,
+        "page_dpi": 150,  # builtin.pdf_tools.pages.PAGE_DPI (held by test_pdf_tools_inputs)
     }
 
 
@@ -194,3 +197,21 @@ def test_theme_and_animations_follow_windows_by_default() -> None:
     assert parsed.problems == ()
     chosen = parse_settings({"theme": "light", "animations": "on"}).settings
     assert parse_settings(to_mapping(chosen)).settings == chosen  # round trip
+
+
+def test_the_page_resolution_is_read_and_kept_in_range() -> None:
+    """RD-70: a hand-edited file can't ask for a resolution the converter would refuse."""
+    from morphwheel.settings.model import PAGE_DPI_RANGE, parse_settings
+
+    def dpi(value: object) -> int:
+        return parse_settings({"pdf": {"page_dpi": value}}).settings.pdf.page_dpi
+
+    assert PAGE_DPI_RANGE == (50, 600)
+    assert Settings().pdf == Pdf(150)
+    assert parse_settings({}).settings.pdf == Pdf(150)
+    assert [dpi(v) for v in (300, 50, 600)] == [300, 50, 600]
+    for bad in (5, 100_000, "300", True, 72.5):
+        result = parse_settings({"pdf": {"page_dpi": bad}})
+        assert result.settings.pdf.page_dpi == 150, bad
+        assert result.problems, bad
+    assert to_mapping(Settings(pdf=Pdf(300)))["pdf"] == {"page_dpi": 300}

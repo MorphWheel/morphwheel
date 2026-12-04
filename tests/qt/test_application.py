@@ -35,7 +35,7 @@ from morphwheel.app.application import (
     motion_switch,
     parse_args,
 )
-from morphwheel.core.catalog import MORE_SLOT, SLOT_ORDER, SlotStatus
+from morphwheel.core.catalog import MORE_SLOT, SLOT_ORDER
 from morphwheel.core.errors import ErrorCode
 from morphwheel.core.formats import FileInfo, FormatId, Sniff
 from morphwheel.core.jobs import (
@@ -89,7 +89,8 @@ def test_catalog_comes_from_the_manifest_and_the_engine_registry() -> None:
     labels = {pos: s.target.label if s.target else None for pos, s in plan.slots.items()}
     assert labels[SLOT_ORDER[0]] == "JPG"
     assert labels[MORE_SLOT] is None
-    assert not plan.slots[MORE_SLOT].enabled  # no plugins yet (S6)
+    assert plan.slots[MORE_SLOT].enabled  # ICO lives there (DC-6); no plugins yet
+    assert [s.target.id for s in plan.more if s.target] == ["ico"]
     assert plan.slots[SLOT_ORDER[1]].reason is not None  # PNG onto PNG: the source
     heic = catalog.plan([FileInfo.from_path(Path("photo.heic"))])
     assert not heic.ok  # the engine is an opt-in download (A6)
@@ -401,7 +402,7 @@ def test_got_it_is_remembered_and_quitting_is_not(
 ) -> None:
     first = first_run()
     assert _bubble(first)[0].model.body.startswith(
-        "Start dragging an image in File Explorer, press Shift, and drop it on a format."
+        "Start dragging an image or a PDF in File Explorer, press Shift, and drop it on a slice."
     )
     first.stop()  # quit with the bubble up: not an acknowledgement
     assert not _done_on_disk(app_paths_tmp)
@@ -1135,7 +1136,8 @@ def test_plugins_are_disabled_until_enabled_and_a_change_reaches_the_wheel_and_t
     assert [e.id for e in app.registry.third_party] == ["test.crash", "test.echo"]
     assert not any(e.enabled for e in app.registry.third_party)
     png = FileInfo.from_path(Path("x.png")).with_sniff(Sniff(FormatId.PNG, False))
-    assert app.catalog.plan([png]).slots[MORE_SLOT].status is SlotStatus.EMPTY  # none enabled
+    more = app.catalog.plan([png]).more
+    assert [s.target.id for s in more if s.target] == ["ico"]  # no plugin is enabled
     assert app.catalog.target("test.echo:copy") is None
 
     calls: list[list[str]] = []
@@ -1148,28 +1150,28 @@ def test_plugins_are_disabled_until_enabled_and_a_change_reaches_the_wheel_and_t
     assert calls == []
 
     app.settings_store.update(plugins=PluginPrefs(enabled=("test.echo",)))
-    assert calls == [["pillow_images", "test.echo"]]  # the workers first…
+    assert calls == [["pillow_images", "pdf_tools", "test.echo"]]  # the workers first…
     assert app.catalog.target("test.echo:copy") is not None  # …then the catalog
     assert app.window._catalog is app.catalog
     assert app.dispatcher._catalog is app.catalog
     arc = [s.target.id for s in app.catalog.plan([png]).more if s.target]
-    assert arc == ["test.echo:copy"]
+    assert arc == ["ico", "test.echo:copy"]
 
     both = PluginPrefs(enabled=("test.echo", "test.crash"), order=("test.crash", "test.echo"))
     app.settings_store.update(plugins=both)
     arc = [s.target.id for s in app.catalog.plan([png]).more if s.target]
-    assert arc == ["test.crash:copy", "test.echo:copy"]
+    assert arc == ["ico", "test.crash:copy", "test.echo:copy"]  # ICO is bundled (DC-6)
     app.settings_store.update(plugins=PluginPrefs(enabled=both.enabled, order=("test.echo",)))
     arc = [s.target.id for s in app.catalog.plan([png]).more if s.target]
-    assert arc == ["test.echo:copy", "test.crash:copy"]  # the rest follow by folder name
-    assert calls[-1] == ["pillow_images", "test.echo", "test.crash"]
+    assert arc == ["ico", "test.echo:copy", "test.crash:copy"]  # the rest follow by folder name
+    assert calls[-1] == ["pillow_images", "pdf_tools", "test.echo", "test.crash"]
 
     # A folder removed while the app runs: the page asks for a rescan.
     shutil.rmtree(app_paths_tmp.plugins_dir / "test.crash")
     app.rescan_plugins()
     assert app.registry.entry("test.crash") is None  # still in the settings, names nothing
     assert app.catalog.target("test.crash:copy") is None
-    assert calls[-1] == ["pillow_images", "test.echo"]
+    assert calls[-1] == ["pillow_images", "pdf_tools", "test.echo"]
 
 
 def test_the_plugins_page_and_the_trust_prompt_drive_the_registry(
@@ -1256,3 +1258,31 @@ def test_the_app_wires_windows_glass_into_the_toasts_and_settings(make_app: Make
     assert app._glass.available is backdrop.supported
     assert app._glass.apply is backdrop.apply
     assert app.toasts._glass is app._glass
+
+
+@pytest.mark.integration
+def test_the_pdf_tools_check_asks_for_the_pictures_too(tmp_path: Path) -> None:
+    """S18: a build whose workers can't make the Combine window's pictures fails its check."""
+    from morphwheel.app import selfcheck
+    from morphwheel.engine.worker_main import PreviewResult
+    from morphwheel.engine.worker_pool import WorkerPool
+    from morphwheel.plugins.loader import PluginSpec
+    from morphwheel.plugins.manifest import PDF_TOOLS_PLUGIN_ID, bundled_manifest
+
+    manifest = bundled_manifest(PDF_TOOLS_PLUGIN_ID)
+    pool = WorkerPool(size=1, plugins=[PluginSpec(manifest.plugin.id, manifest.plugin.entry, None)])
+    pool.start()
+    try:
+        pool.wait_ready()
+        assert selfcheck.check_pdf_tools(pool) is None  # the real thing works from source
+        asked: list[Path] = []
+
+        def no_picture(plugin_id: str, path: Path, max_side: int, done: object) -> None:
+            asked.append(path)
+            done(PreviewResult(1, path, None, detail="boom"))  # type: ignore[operator]
+
+        pool.preview = no_picture  # type: ignore[method-assign]
+        assert selfcheck.check_pdf_tools(pool) == "preview of image.png: boom"
+        assert [p.name for p in asked] == ["image.png"]
+    finally:
+        pool.shutdown()

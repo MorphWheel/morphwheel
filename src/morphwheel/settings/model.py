@@ -52,6 +52,7 @@ ANIMATIONS: tuple[AnimationsChoice, ...] = get_args(AnimationsChoice)
 
 QUALITY_RANGE = (1, 100)
 LONGEST_SIDE_RANGE = (1, 65_535)  # a side longer than the image means "no resize"
+PAGE_DPI_RANGE = (50, 600)  # the resolution of a PDF's pages as images
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,13 @@ class Compress:
 
     longest_side: int = 2048
     quality: int = 80
+
+
+@dataclass(frozen=True)
+class Pdf:
+    """The PDF tools (RD-69, RD-70): the resolution of a PDF's pages saved as images."""
+
+    page_dpi: int = 150
 
 
 @dataclass(frozen=True)
@@ -101,17 +109,19 @@ class Settings:
     language: str = ""  # "": Windows' display language; else a BCP-47 tag ("he")
     quality: Quality = Quality()
     compress: Compress = Compress()
+    pdf: Pdf = Pdf()
     plugins: PluginPrefs = PluginPrefs()
     updates: UpdatePrefs = UpdatePrefs()
 
     def converter_options(self) -> dict[str, object]:
-        """The ``Task.options`` the built-in converter documents (``builtin/pillow_images``)."""
+        """The ``Task.options`` the built-in converters document (``builtin/``)."""
         return {
             "jpeg_quality": self.quality.jpeg,
             "webp_quality": self.quality.webp,
             "avif_quality": self.quality.avif,
             "compress_longest_side": self.compress.longest_side,
             "compress_quality": self.compress.quality,
+            "page_dpi": self.pdf.page_dpi,
         }
 
 
@@ -141,6 +151,7 @@ def parse_settings(data: Mapping[str, object]) -> Parsed:
         )
     quality = p.table("quality")
     compress = p.table("compress")
+    pdf = p.table("pdf")
     plugins = p.table("plugins")
     updates = p.table("updates")
     settings = Settings(
@@ -164,6 +175,7 @@ def parse_settings(data: Mapping[str, object]) -> Parsed:
             ),
             quality=compress.int("quality", DEFAULTS.compress.quality, *QUALITY_RANGE),
         ),
+        pdf=Pdf(page_dpi=pdf.int("page_dpi", DEFAULTS.pdf.page_dpi, *PAGE_DPI_RANGE)),
         plugins=PluginPrefs(
             enabled=plugins.str_list("enabled"),
             order=plugins.str_list("order"),

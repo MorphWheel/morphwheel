@@ -57,7 +57,8 @@ def test_nothing_enabled_by_default_and_the_builtin_always_is() -> None:
     assert r.more_overflow == 0
     plan = Catalog.of(r.targets).plan([FileInfo.from_path(Path("x.png"))])
     more = plan.slots[MORE_SLOT]
-    assert (more.status, more.reason) == (SlotStatus.EMPTY, None)  # a gap (RD-56)
+    assert (more.status, more.reason) == (SlotStatus.ENABLED, None)  # ICO is there (DC-6)
+    assert [s.target.id for s in plan.more if s.target] == ["ico"]
 
 
 def test_enabling_appends_the_targets_in_manifest_order_and_the_specs_carry_the_folder() -> None:
@@ -125,11 +126,15 @@ def test_the_arc_shows_six_targets_and_the_registry_counts_the_rest() -> None:
     prefs = PluginPrefs(enabled=("d.many", "b.two"), order=("d.many", "b.two"))
     r = build_registry(discovery(B, many), prefs)
     assert len(r.arc_targets) == 7
-    assert r.more_overflow == 1  # for the page, which has no files to plan with
+    # For the page, which has no files to plan with. ICO, bundled and without a slot, is
+    # the arc's first item for an image, so eight compete for six places.
+    assert r.more_overflow == 2
     plan = Catalog.of(r.targets).plan([FileInfo.from_path(Path("x.png"))])
     assert len(plan.more) == MORE_ARC_MAX
     assert plan.more_overflow == r.more_overflow
-    assert [s.target.id for s in plan.more if s.target][-1] == "b.two:bmp"  # cut mid-plugin
+    assert [s.target.id for s in plan.more if s.target][
+        -1
+    ] == "d.many:pdf"  # ICO first, then five of seven
 
 
 def with_entry(pid: str, entry: str, target: str) -> object:

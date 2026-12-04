@@ -124,8 +124,11 @@ def show_in_folder(path: Path) -> ToastAction:
     return ToastAction(ActionKind.SHOW_IN_FOLDER, translate("Toast", "Show in folder"), path)
 
 
-def undo_action(job_id: str, count: int, name: str = "") -> ToastAction:
-    """Undo, which asks first (RD-60): ``name`` is the one new file, for the question."""
+def undo_action(
+    job_id: str, count: int, name: str = "", *, several_originals: bool = False
+) -> ToastAction:
+    """Undo, which asks first (RD-60): ``name`` is the one new file (or folder of pages),
+    for the question. ``several_originals``: one new file was made of many (a Combine)."""
     if count > 1:
         label = translate("Toast", "Undo all")
         confirm = ToastConfirm(
@@ -143,7 +146,9 @@ def undo_action(job_id: str, count: int, name: str = "") -> ToastAction:
         )
         confirm = ToastConfirm(
             title,
-            translate("Toast", "The original stays where it is."),
+            translate("Toast", "The originals stay where they are.")
+            if several_originals
+            else translate("Toast", "The original stays where it is."),
             translate("Toast", "Move to Recycle Bin"),
             translate("Toast", "Keep it"),
         )
@@ -159,7 +164,12 @@ def _output_actions(result: JobResult) -> tuple[ToastAction, ...]:
     outputs = result.outputs
     if not outputs:
         return ()
-    undo = undo_action(result.job_id, len(outputs), outputs[0].path.name)
+    undo = undo_action(
+        result.job_id,
+        len(outputs),
+        outputs[0].path.name,
+        several_originals=result.target.kind is TargetKind.COMBINE,
+    )
     return (show_in_folder(outputs[0].path), undo)
 
 
@@ -167,7 +177,10 @@ def _details_text(result: JobResult) -> str:
     """What the body has no room for (RD-60): every failed file with its whole path, its
     reason, the error's code and the converter's own message, then what was made anyway and
     where the log is. The tray's alert for a critical result takes the same payload."""
-    lines = [translate("Toast", "Converting to %1").replace("%1", result.target.label), ""]
+    if result.target.kind is TargetKind.COMBINE:
+        lines = [translate("Toast", "Combining into one PDF"), ""]
+    else:
+        lines = [translate("Toast", "Converting to %1").replace("%1", result.target.label), ""]
     for r in result.failed:
         lines.append(f"{_blamed(r)} — {reason_text(r.error)}")
         code = r.error.value if r.error is not None else ""
@@ -224,7 +237,18 @@ def toast_for(result: JobResult) -> ToastModel:
 def _success(result: JobResult) -> ToastModel:
     outputs = result.outputs
     compress = result.target.kind is TargetKind.COMPRESS
-    if len(outputs) == 1 and not result.skipped_count and not result.already_compact:
+    if result.target.kind is TargetKind.COMBINE and len(outputs) == 1:
+        out = outputs[0]
+        title = translate("Toast", "Combined into one PDF")
+        files = translate("Toast", "%n file(s)", None, result.file_count)
+        body = f"{out.path.name} · {files} · {human_size(out.size)}"
+    elif len(outputs) == 1 and outputs[0].is_folder and not result.skipped_count:
+        out = outputs[0]  # a folder of pages (DC-8)
+        title = translate("Toast", "%n page(s) saved as %1", None, len(out.members)).replace(
+            "%1", result.target.label
+        )
+        body = translate("Toast", "In the new folder %1").replace("%1", out.path.name)
+    elif len(outputs) == 1 and not result.skipped_count and not result.already_compact:
         out = outputs[0]
         title = (
             translate("Toast", "Compressed")
@@ -273,7 +297,11 @@ def _partial(result: JobResult) -> ToastModel:
 
 def _failed(result: JobResult) -> ToastModel:
     failed = result.failed
-    if len(failed) == 1:
+    if result.target.kind is TargetKind.COMBINE:
+        # One task read every file: the title is about the job, the body names the file.
+        title = translate("Toast", "Couldn't combine the files")
+        body = _failure_lines(failed)
+    elif len(failed) == 1:
         title = translate("Toast", "Couldn't convert %1").replace("%1", _blamed(failed[0]).name)
         body = reason_text(failed[0].error)
     else:
@@ -328,6 +356,9 @@ def reason_text(code: ErrorCode | None) -> str:
         ErrorCode.PASSWORD_PROTECTED: translate(
             "Toast", "The file is protected with a password. Remove the password, then try again."
         ),
+        ErrorCode.TOO_MANY_PAGES: translate(
+            "Toast", "The PDF has too many pages. Up to 2,000 pages can be saved as images."
+        ),
         ErrorCode.NOT_SMALLER: translate(
             "Toast", "It's already as small as it gets, so no new file was made."
         ),
@@ -369,6 +400,12 @@ def working_toast(count: int, target_label: str, done: int = 0, *, name: str = "
     title = (
         translate("Toast", "Converting %1 to %2…").replace("%1", name).replace("%2", target_label)
     )
+    return ToastModel(ToastKind.WORKING, title, "", STICKY)
+
+
+def combining_toast(count: int) -> ToastModel:
+    """A Combine at work: one result for all the files, so no "3 / 12"."""
+    title = translate("Toast", "Combining %n file(s) into one PDF…", None, count)
     return ToastModel(ToastKind.WORKING, title, "", STICKY)
 
 

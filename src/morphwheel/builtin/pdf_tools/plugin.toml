@@ -9,6 +9,14 @@ version = "0.1.0"
 api = "0.2"
 entry = "morphwheel.builtin.pdf_tools.converter:PdfConverter"
 
+# One image as a PDF: the same rules as a Combine of one file (RD-70).
+[[targets]]
+id = "pdf"
+label = "PDF"
+output = "pdf"
+accepts = ["jpeg", "png", "webp", "avif", "heic", "bmp", "tiff", "gif"]
+slot = "sw"
+
 # Images and PDFs, in the order given, into one PDF. With PDFs only it is a merge.
 [[targets]]
 id = "combine"

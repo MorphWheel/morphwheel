@@ -530,3 +530,82 @@ def test_a_many_file_failure_names_the_file_that_caused_it(tmp_path: Path) -> No
     assert alert.body.startswith("c.png changed")
     shown = next(a for a in alert.actions if a.kind is ActionKind.SHOW_IN_FOLDER)
     assert shown.payload == third  # the file to look at is the one that changed
+
+
+# --------------------------------------------------------------------------- documents (S18)
+def _pdf_tools() -> dict[str, object]:
+    from morphwheel.plugins.manifest import PDF_TOOLS_PLUGIN_ID, bundled_manifest
+
+    return {t.id: t for t in bundled_manifest(PDF_TOOLS_PLUGIN_ID).targets}
+
+
+def test_a_combine_says_one_pdf_of_how_many_files(tmp_path: Path) -> None:
+    """RD-70: one new file made of many, so no "converted to" and no "3 / 12"."""
+    from morphwheel.ui.toasts.model import combining_toast
+
+    combine = _pdf_tools()["combine"]
+    out = tmp_path / "scan1 (combined).pdf"
+    result = JobResult("j", combine, (ok(0, tmp_path / "scan1.png", out),), input_count=3)  # type: ignore[arg-type]
+    model = toast_for(result)
+    assert model.kind is ToastKind.SUCCESS
+    assert model.title == "Combined into one PDF"
+    assert model.body == "scan1 (combined).pdf · 3 files · 840 KB"
+    assert [a.label for a in model.actions] == ["Show in folder", "Undo"]
+    confirm = model.actions[1].confirm
+    assert confirm is not None
+    assert confirm.title == "Move scan1 (combined).pdf to the Recycle Bin?"
+    assert confirm.body == "The originals stay where they are."  # several, though one new file
+    assert confirm.cancel == "Keep it"
+
+    working = combining_toast(3)
+    assert working.kind is ToastKind.WORKING
+    assert working.title == "Combining 3 files into one PDF…"
+    assert (working.body, working.progress, working.sticky) == ("", None, True)
+
+    bad = failed(0, tmp_path / "scan1.png", ErrorCode.PASSWORD_PROTECTED)
+    lost = toast_for(JobResult("j", combine, (bad,), input_count=3))  # type: ignore[arg-type]
+    assert lost.kind is ToastKind.ERROR
+    assert lost.title == "Couldn't combine the files"
+    assert "scan1.png" in lost.body
+    details = lost.actions[0].payload
+    assert isinstance(details, str)
+    assert details.splitlines()[0] == "Combining into one PDF"
+    assert "No original was changed." in details
+
+
+def test_a_folder_of_pages_counts_the_pages_and_names_the_folder(tmp_path: Path) -> None:
+    pages = _pdf_tools()["pages_jpeg"]
+    src = tmp_path / "report.pdf"
+    folder = tmp_path / "report (pages)"
+    members = tuple(
+        CreatedFile(folder / f"report-{i}.jpg", 100 * 1024, 0, src) for i in range(1, 13)
+    )
+    made = CreatedFile(folder, 1200 * 1024, 0, src, members=members)
+    result = JobResult("j", pages, (TaskResult("j", 0, src, TaskStatus.OK, output=made),))  # type: ignore[arg-type]
+    model = toast_for(result)
+    assert model.title == "12 pages saved as JPG"
+    assert model.body == "In the new folder report (pages)"
+    assert [a.label for a in model.actions] == ["Show in folder", "Undo"]
+    assert model.actions[0].payload == folder
+    confirm = model.actions[1].confirm
+    assert confirm is not None
+    assert confirm.title == "Move report (pages) to the Recycle Bin?"
+    assert confirm.body == "The original stays where it is."
+
+    one_page = tmp_path / "report.jpg"  # one page: a file beside the PDF, as any conversion
+    single = toast_for(JobResult("j", pages, (ok(0, src, one_page),)))  # type: ignore[arg-type]
+    assert single.title == "Converted to JPG"
+
+
+def test_too_many_pages_says_the_limit(tmp_path: Path) -> None:
+    from morphwheel.builtin.pdf_tools.pages import MAX_PAGES
+    from morphwheel.ui.toasts.model import reason_text
+
+    pages = _pdf_tools()["pages_png"]
+    bad = failed(0, tmp_path / "book.pdf", ErrorCode.TOO_MANY_PAGES)
+    model = toast_for(JobResult("j", pages, (bad,)))  # type: ignore[arg-type]
+    assert model.kind is ToastKind.ERROR
+    assert model.title == "Couldn't convert book.pdf"
+    assert model.body == "The PDF has too many pages. Up to 2,000 pages can be saved as images."
+    assert f"{MAX_PAGES:,}" in reason_text(ErrorCode.TOO_MANY_PAGES)  # the sentence and the code
+    assert all(reason_text(code) for code in ErrorCode)

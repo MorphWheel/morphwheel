@@ -782,3 +782,21 @@ def test_the_caption_says_what_a_drop_does_or_why_it_cant(window: WheelWindow) -
     enter(window, mime("notes.docx"))  # a known format (S16) that nothing converts yet
     assert window.content().hub == HubText("⊘")
     assert window.content().caption == "Not a supported format"
+
+
+def test_the_caption_names_a_combine_and_a_pdfs_pages(window: WheelWindow) -> None:
+    """S18: "Convert to Combine" and "Convert to JPG" would both be wrong for these two."""
+    from morphwheel.core.wheel_session import HubInfo, HubKind
+    from morphwheel.plugins.manifest import PDF_TOOLS_PLUGIN_ID, bundled_manifest
+
+    targets = {t.id: t for t in bundled_manifest(PDF_TOOLS_PLUGIN_ID).targets}
+
+    def caption(target_id: str, skipped: int = 0) -> str:
+        info = HubInfo(HubKind.TARGET, target=targets[target_id], skip_count=skipped)
+        return window._caption_text(info)
+
+    assert caption("combine") == "Combine into one PDF"
+    assert caption("pages_jpeg") == "Save the pages as JPG"
+    assert caption("pages_png") == "Save the pages as PNG"
+    assert caption("pdf") == "Convert to PDF"
+    assert caption("pdf", skipped=2) == "Convert to PDF · 2 skipped"

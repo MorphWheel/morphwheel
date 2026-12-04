@@ -50,9 +50,12 @@ from typing import Any
 from morphwheel.core.errors import ErrorCode
 from morphwheel.core.jobs import Task, TaskResult
 from morphwheel.engine import file_ops
+from morphwheel.engine.job_limit import DEFAULT_MEMORY_LIMIT, limit_memory
 from morphwheel.engine.worker_main import (
     Configure,
     LogEvent,
+    Preview,
+    PreviewResult,
     Progress,
     Ready,
     Reserved,
@@ -69,10 +72,12 @@ PROGRESS_TIMEOUT_FACTOR = 10  # a task that keeps reporting progress gets this m
 READY_TIMEOUT_S = 60.0  # a scanner may hold the first frozen spawn for a while (S0)
 RESPAWN_BACKOFF_S = 1.0
 STOP_POLL_S = 0.2  # how often a running task looks for a shutdown
+PREVIEW_TIMEOUT_S = 20.0  # a picture for the Combine window; then the worker is replaced
 SPAWN_FAILURES_BEFORE_FAILING_TASKS = 3  # then queued tasks fail instead of waiting forever
 WORKER_EXE_NAME = "morphwheel-worker.exe"
 
 Done = Callable[[TaskResult], None]
+PreviewDone = Callable[[PreviewResult], None]
 
 
 @dataclass(frozen=True)
@@ -111,6 +116,7 @@ class WorkerPool:
         executable: Path | None = None,
         on_progress: Callable[[Progress], None] | None = None,
         on_log: Callable[[logging.LogRecord], None] | None = None,
+        memory_limit_bytes: int | None = DEFAULT_MEMORY_LIMIT,
     ) -> None:
         if size < 1:
             raise ValueError("a pool needs at least one worker")
@@ -122,7 +128,12 @@ class WorkerPool:
         self._executable = executable
         self._on_progress = on_progress
         self._on_log = on_log or _forward_to_gui_logger
-        self._queue: queue.Queue[tuple[Task, Done] | _Stop] = queue.Queue()
+        self._memory_limit = memory_limit_bytes
+        self._preview_ids = 0
+        self._previews_void = 0  # requests up to this id are no longer wanted
+        self._queue: queue.Queue[tuple[Task, Done] | tuple[Preview, PreviewDone] | _Stop] = (
+            queue.Queue()
+        )
         self._threads: list[threading.Thread] = []
         self._ctx = multiprocessing.get_context("spawn")
         self._stopping = threading.Event()
@@ -176,6 +187,26 @@ class WorkerPool:
             return
         self._queue.put((task, done))
 
+    def preview(self, plugin_id: str, path: Path, max_side: int, done: PreviewDone) -> None:
+        """Queue a request for a small picture of ``path`` (the Combine window). ``done`` is
+        called once, from a pool thread or right here, also when there is no picture. It
+        waits its turn behind queued conversions and writes nothing."""
+        with self._configure_lock:
+            self._preview_ids += 1
+            request = Preview(self._preview_ids, plugin_id, path, max_side)
+        if not self.running:
+            done(PreviewResult(request.request_id, path, None, detail="the pool is not running"))
+            return
+        self._queue.put((request, done))
+
+    def cancel_previews(self) -> None:
+        """The pictures asked for so far are no longer wanted (the Combine window was
+        answered, or shows other files). Each still gets its one ``done``, without a
+        picture and without a worker's time, so a conversion queued behind them starts
+        at once. A request already at a worker finishes normally."""
+        with self._configure_lock:
+            self._previews_void = self._preview_ids
+
     def shutdown(self, timeout_s: float = 3.0) -> None:
         if not self._threads:
             return
@@ -215,6 +246,17 @@ class WorkerPool:
                 item = self._queue.get()
                 if isinstance(item, _Stop):
                     break
+                if isinstance(item[0], Preview):
+                    if self._stopping.is_set():
+                        continue
+                    if item[0].request_id <= self._previews_void:
+                        self._finish_preview(item[0], item[1], None, "no longer wanted")
+                        continue
+                    if worker.version != self._snapshot()[1]:
+                        worker.stop()
+                        worker = self._spawn(index)
+                    worker = self._preview_one(worker, item[0], item[1])
+                    continue
                 task, done = item
                 if self._stopping.is_set():
                     log.info("shutting down: %s not converted", task.source.name)
@@ -259,6 +301,9 @@ class WorkerPool:
             if isinstance(item, _Stop):
                 self._queue.put(item)  # keep the sentinel for its thread
                 return
+            if isinstance(item[0], Preview):
+                self._finish_preview(item[0], item[1], None, detail)
+                continue
             task, done = item
             log.error("%s not converted: %s", task.source.name, detail)
             self._finish(task, done, TaskResult.failure(task, ErrorCode.WORKER_CRASHED, detail))
@@ -276,6 +321,8 @@ class WorkerPool:
             child.close()
             return None
         child.close()  # only the worker holds this end: its death reads as EOF
+        if self._memory_limit is not None and process.pid is not None:
+            limit_memory(process.pid, self._memory_limit)  # RD-70; never fatal
         configure, version = self._snapshot()  # one pair: never an old list with a new stamp
         worker = _Worker(index, process, parent, version)
         ready = worker.wait_message(READY_TIMEOUT_S)
@@ -296,6 +343,51 @@ class WorkerPool:
             return None
         log.debug("worker %d ready: pid %d, %s", index, ready.pid, ready.executable)
         return worker
+
+    def _preview_one(
+        self, worker: _Worker | None, request: Preview, done: PreviewDone
+    ) -> _Worker | None:
+        """Ask for one picture. Returns the worker, or ``None`` when it had to be ended."""
+        if worker is None:
+            self._finish_preview(request, done, None, "the worker process can't start")
+            return None
+        try:
+            worker.conn.send(request)
+        except (OSError, ValueError) as e:
+            self._finish_preview(request, done, None, f"can't reach the worker: {e}")
+            worker.kill()
+            return None
+        deadline = time.monotonic() + PREVIEW_TIMEOUT_S
+        while True:
+            message = worker.wait_message(min(deadline - time.monotonic(), STOP_POLL_S))
+            if self._stopping.is_set():
+                worker.kill()  # the GUI is going away; its callbacks must not run now
+                return None
+            if message is _TIMEOUT and time.monotonic() < deadline:
+                continue
+            if message is _TIMEOUT or message is _DEAD:
+                detail = "timed out" if message is _TIMEOUT else "the worker died"
+                worker.kill()
+                self._finish_preview(request, done, None, detail)
+                return None
+            if isinstance(message, PreviewResult) and message.request_id == request.request_id:
+                self._finish_preview(request, done, message, None)
+                return worker
+            if isinstance(message, LogEvent):
+                self._on_log(message.record)
+
+    @staticmethod
+    def _finish_preview(
+        request: Preview, done: PreviewDone, result: PreviewResult | None, detail: str | None
+    ) -> None:
+        if result is None:
+            result = PreviewResult(request.request_id, request.path, None, detail=detail)
+        if result.png is None:
+            log.info("no preview of %s: %s", request.path.name, result.detail)
+        try:
+            done(result)
+        except Exception:
+            log.exception("the preview callback raised for %s", request.path.name)
 
     def _run_one(self, worker: _Worker, task: Task) -> tuple[TaskResult, bool]:
         """Send one task and wait for its result. Returns ``(result, worker still usable)``."""

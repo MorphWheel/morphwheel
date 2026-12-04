@@ -2,7 +2,8 @@
 
 A converter that works from source can still fail frozen: ``pdfium.dll`` not collected, a module
 PyInstaller didn't see. So the check runs both PDF tools once in the real workers, on two files
-it makes itself, and reports the first thing that goes wrong.
+it makes itself, asks for the small picture of each (the Combine window's, S18), and reports
+the first thing that goes wrong.
 
 The inputs are written with the standard library alone (a PNG and a one-page PDF, by hand): the
 GUI process never imports a converter or its libraries (R5). Everything happens in a temporary
@@ -19,10 +20,12 @@ from pathlib import Path
 
 from morphwheel.core.formats import FormatId
 from morphwheel.core.jobs import Task, TaskResult, TaskStatus
+from morphwheel.engine.worker_main import PreviewResult
 from morphwheel.engine.worker_pool import WorkerPool
 from morphwheel.plugins.manifest import PDF_TOOLS_PLUGIN_ID, bundled_manifest
 
 CHECK_TIMEOUT_S = 60.0
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _PNG_SIDE = 8
 
 
@@ -110,6 +113,14 @@ def check_pdf_tools(pool: WorkerPool, timeout_s: float = CHECK_TIMEOUT_S) -> str
             return f"pages: {made} images from a PDF of 2 pages"
         if any(member.size == 0 for member in pages.output.members):
             return "pages: an empty image"
+        for source, count in ((image, 1), (combined.output.path, 2)):
+            picture = _preview(pool, source, timeout_s)
+            if picture is None:
+                return f"preview of {source.name}: no answer from the worker"
+            if picture.png is None or not picture.png.startswith(_PNG_MAGIC):
+                return f"preview of {source.name}: {picture.detail or 'not a PNG'}"
+            if picture.pages != count:
+                return f"preview of {source.name}: {picture.pages} pages, not {count}"
     return None
 
 
@@ -122,6 +133,19 @@ def _run(pool: WorkerPool, task: Task, timeout_s: float) -> TaskResult | None:
         done.set()
 
     pool.run(task, finished)
+    done.wait(timeout_s)
+    return results[0] if results else None
+
+
+def _preview(pool: WorkerPool, path: Path, timeout_s: float) -> PreviewResult | None:
+    done = threading.Event()
+    results: list[PreviewResult] = []
+
+    def finished(result: PreviewResult) -> None:
+        results.append(result)
+        done.set()
+
+    pool.preview(PDF_TOOLS_PLUGIN_ID, path, 96, finished)
     done.wait(timeout_s)
     return results[0] if results else None
 

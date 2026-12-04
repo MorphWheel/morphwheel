@@ -78,7 +78,6 @@ class PillowConverter:
             ctx.progress(0.1)
             exif = im.getexif()
             icc = im.info.get("icc_profile")
-            dpi = im.info.get("dpi")
             image = ImageOps.exif_transpose(im) or im
         exif = _strip_orientation(exif)
         ctx.progress(0.3)
@@ -97,9 +96,6 @@ class PillowConverter:
             sizes = _ico_sizes(image)
             ico_kwargs: dict[str, Any] = {"sizes": sizes} if sizes else {}
             _save(_rgb_or_rgba(image), ctx.output_path, "ICO", **ico_kwargs)
-        elif target == "pdf":
-            resolution = float(dpi[0]) if isinstance(dpi, tuple) and dpi[0] else 72.0
-            _save(flatten(image), ctx.output_path, "PDF", resolution=resolution)
         elif target == "compress":
             _compress(ctx, image, source_format, kwargs)
         else:

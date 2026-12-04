@@ -516,6 +516,10 @@ class WheelWindow(QWidget):
         if kind is HubKind.TARGET and hub.target is not None:
             if hub.target.kind is TargetKind.COMPRESS:
                 text = hub.target.label
+            elif hub.target.kind is TargetKind.COMBINE:
+                text = self.tr("Combine into one PDF")
+            elif hub.target.fanout:
+                text = self.tr("Save the pages as %1").replace("%1", hub.target.label)
             else:
                 text = self.tr("Convert to %1").replace("%1", hub.target.label)
             if hub.skip_count:

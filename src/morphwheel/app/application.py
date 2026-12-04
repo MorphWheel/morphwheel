@@ -50,7 +50,7 @@ from morphwheel import __version__, i18n
 from morphwheel.app import collector, selfcheck
 from morphwheel.app.controller import Controller
 from morphwheel.app.updates import Updater
-from morphwheel.core.catalog import Catalog, Target
+from morphwheel.core.catalog import Catalog, Target, TargetKind
 from morphwheel.core.formats import FormatId
 from morphwheel.core.jobs import DropRequest, JobResult
 from morphwheel.core.versions import Release
@@ -58,6 +58,7 @@ from morphwheel.engine import engines
 from morphwheel.engine.dispatcher import JobDispatcher
 from morphwheel.engine.undo import UndoRegistry, UndoStatus
 from morphwheel.engine.updates import UpdateError, VerifiedInstaller
+from morphwheel.engine.worker_main import PreviewResult
 from morphwheel.engine.worker_pool import (
     DEFAULT_SIZE,
     DEFAULT_TASK_TIMEOUT_S,
@@ -71,11 +72,13 @@ from morphwheel.platform.modifier_poller import ModifierPoller
 from morphwheel.platform.raw_input import RawInputMonitor
 from morphwheel.platform.single_instance import SingleInstance
 from morphwheel.plugins.discovery import discover
+from morphwheel.plugins.manifest import PDF_TOOLS_PLUGIN_ID
 from morphwheel.plugins.registry import Registry, build_registry
 from morphwheel.settings.model import AnimationsChoice, PluginPrefs, Settings
 from morphwheel.settings.paths import AppPaths, app_paths
 from morphwheel.settings.store import SettingsStore
 from morphwheel.ui import symbols
+from morphwheel.ui.combine_window import PREVIEW_SIDE, CombineWindow
 from morphwheel.ui.dialogs import DetailsWindow, ElevatedChoice, HeicConsent, PluginTrustPrompt
 from morphwheel.ui.dialogs import ask_elevated as ask_elevated_dialog
 from morphwheel.ui.dialogs import explain_failed_restart as explain_failed_restart_dialog
@@ -90,6 +93,7 @@ from morphwheel.ui.toasts.model import (
     ActionKind,
     EngineFailure,
     ToastKind,
+    combining_toast,
     heic_failed_toast,
     heic_installed_toast,
     heic_offer_toast,
@@ -224,6 +228,13 @@ class _JobView:
     label: str = ""
     name: str = ""  # the first file, for the single-file working toast
     count: int = 0
+    combine: bool = False  # one result for all the files: no counter
+
+
+class _Previews(QObject):
+    """Carries a worker's picture from a pool thread to the GUI thread (a queued signal)."""
+
+    ready = Signal(object)  # PreviewResult
 
 
 def build_catalog(targets: Iterable[Target], missing: frozenset[FormatId]) -> Catalog:
@@ -354,6 +365,11 @@ class Application:
         self._pending = _JobView()  # the last drop
         self._jobs: dict[str, _JobView] = {}
         self._details: DetailsWindow | None = None  # built on first use
+        self.combine_window: CombineWindow | None = None  # built on first use
+        self._combine_drop: tuple[DropRequest, QScreen | None] | None = None  # to show
+        self._combine_shown: tuple[DropRequest, QScreen | None] | None = None  # in the window
+        self._previews = _Previews()
+        self._previews.ready.connect(self._on_preview, Qt.ConnectionType.QueuedConnection)
         self._engine_job: _EngineJob | None = None  # the one install that may run at a time
         self._heic_offered = False  # the offer toast, once per run (A6)
         self.settings_window: SettingsWindow | None = None  # built on first use
@@ -431,6 +447,7 @@ class Application:
         # Deferred: a drop hides the wheel before the drop is submitted (the controller), and
         # with animations off the hide is synchronous, so the job isn't counted yet here.
         self.window.hidden.connect(self._continue_update_later)
+        self.window.hidden.connect(self._open_combine_later)
         self.settings_store.changed.connect(self._apply_settings)
         self._apply_settings(settings, at_start=True)
         self.dispatcher.job_started.connect(self._on_job_started)
@@ -483,6 +500,10 @@ class Application:
             self.settings_window.hide()  # flushes a pending slider save
         if self.help_window is not None:
             self.help_window.hide()
+        self._combine_drop = None
+        self._update_wanted = False  # the cancel below must not start a download now
+        if self.combine_window is not None:
+            self.combine_window.cancel()  # nothing was made, and nothing will be
         self.tray.hide()
         self.controller.stop()
         self.toasts.dismiss_all()
@@ -599,15 +620,72 @@ class Application:
         # job_started (emitted first) must already find the screen and the label.
         screen = QGuiApplication.screenAt(self.window.pos()) or QGuiApplication.primaryScreen()
         target = self.catalog.target(request.target_id)
+        if target is not None and target.kind is TargetKind.COMBINE:
+            # DC-9: nothing is made until the order is confirmed, in a window that opens
+            # once the wheel is gone (C1: no window appears while a drag may be alive).
+            self._combine_drop = (request, screen)
+            self._open_combine_later()
+            self._finish_onboarding()
+            return
         name = request.files[0].path.name if request.files else ""
         self._pending = _JobView(screen, target.label if target else "", name)
         self.dispatcher.submit(request)
         self._finish_onboarding()  # after submit: the first drop is the acknowledgement (RD-20)
 
+    # ----------------------------------------------------------------- Combine (DC-9, RD-70)
+    def _open_combine_later(self) -> None:
+        if self._combine_drop is not None:
+            QTimer.singleShot(0, self._open_combine)
+
+    def _open_combine(self) -> None:
+        """Show the dropped files for ordering. Waits for the wheel: its ``hidden`` signal
+        calls this again."""
+        if self._combine_drop is None or self.window.isVisible():
+            return
+        self._combine_shown, self._combine_drop = self._combine_drop, None
+        if self.combine_window is None:
+            self.combine_window = CombineWindow()
+            self.combine_window.preview_wanted.connect(self._on_preview_wanted)
+            self.combine_window.confirmed.connect(self._on_combine_confirmed)
+            self.combine_window.cancelled.connect(self._on_combine_cancelled)
+        request = self._combine_shown[0]
+        self.pool.cancel_previews()  # of an earlier set that this one replaces
+        self.combine_window.set_files([f.path for f in request.files])
+        self.combine_window.open_and_raise()
+
+    def _on_preview_wanted(self, path: Path) -> None:
+        self.pool.preview(PDF_TOOLS_PLUGIN_ID, path, PREVIEW_SIDE, self._previews.ready.emit)
+
+    def _on_preview(self, result: PreviewResult) -> None:
+        if self.combine_window is not None:
+            self.combine_window.set_preview(result.path, result.png, result.pages)
+
+    def _on_combine_confirmed(self, order: tuple[Path, ...]) -> None:
+        shown, self._combine_shown = self._combine_shown, None
+        self.pool.cancel_previews()  # the job must not wait behind its own pictures
+        if shown is None:
+            return
+        request, screen = shown
+        by_path = {f.path: f for f in request.files}
+        files = tuple(by_path[p] for p in order if p in by_path)
+        target = self.catalog.target(request.target_id)
+        label = target.label if target else ""
+        name = files[0].path.name if files else ""
+        self._pending = _JobView(screen, label, name, combine=True)
+        self.dispatcher.submit(replace(request, files=files))
+
+    def _on_combine_cancelled(self) -> None:
+        self._combine_shown = None
+        self.pool.cancel_previews()
+        log.info("combine cancelled: nothing was made")
+        self._continue_update()  # an update may have been waiting for the answer
+
     def _on_job_started(self, job_id: str, count: int) -> None:
         job = self._jobs[job_id] = replace(self._pending, count=count)
         self.tray.set_working(0, count)
-        if count > 1:
+        if job.combine:
+            self.toasts.show(combining_toast(count), screen=job.screen, key=job_id)
+        elif count > 1:
             self._show_working(job_id, 0)
         else:  # one file: "working" only when it takes longer than a moment (phase-3 §3)
             model = working_toast(1, job.label, name=job.name)
@@ -615,7 +693,8 @@ class Application:
 
     def _on_job_progress(self, job_id: str, done: int, total: int) -> None:
         self.tray.set_working(done, total)
-        if total > 1 and job_id in self._jobs and done < total:
+        job = self._jobs.get(job_id)
+        if total > 1 and job is not None and not job.combine and done < total:
             self._show_working(job_id, done)
 
     def _show_working(self, job_id: str, done: int) -> None:
@@ -719,6 +798,8 @@ class Application:
         return (
             not self.window.isVisible()
             and self.dispatcher.active_jobs == 0
+            and self._combine_drop is None
+            and self._combine_shown is None  # the Combine window waits for an answer
             and self._engine_job is None
             and not self.tray.alerts
         )
@@ -962,9 +1043,7 @@ class Application:
         build's smoke test, so it also loads the wheel's icons and the windows' icons, which need
         Qt's SVG plugin and the bundled files, and fails if one doesn't load (RD-36, RD-44).
         It runs the bundled PDF tools once in those workers too (S17): they need a library file
-        that only a complete build carries. They are checked whether or not they are offered."""
-        everything = discover(self.paths.plugins_dir, include_held=True)
-        self.pool.reconfigure(build_registry(everything, self.registry.prefs).specs)
+        that only a complete build carries."""
         self.pool.start()
         try:
             infos = self.pool.wait_ready()

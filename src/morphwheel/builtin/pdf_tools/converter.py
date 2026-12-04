@@ -5,6 +5,8 @@ the manifest's ``entry``; the GUI never does. It only reads its inputs, and it c
 them before ``convert`` returns.
 
 **Combine** (``combine``): every input, in the order given, becomes pages of one PDF.
+**PDF** (``pdf``) is the same for one image: one rule for every image that becomes a PDF
+(RD-70).
 
 - **A PDF's pages are copied**, not rendered and not re-encoded, with its bookmarks. The source's
   document information (author, title) is not carried over: the result names its producer only.
@@ -34,6 +36,11 @@ renderer Chrome and Edge use, and written through ``ctx.next_output()``.
   ``MAX_PAGE_PIXELS`` a page.
 - A PDF that opens without a password is rendered, as any viewer shows it. One that needs a
   password is refused.
+- A PDF of more than ``MAX_PAGES`` pages is refused before anything is written
+  (``TooManyPagesError``): a small file can declare any number of pages.
+
+**Preview** (``preview``): the first page of a file as a small PNG, for the Combine window.
+Nothing is written.
 
 Every failure that one input causes names that input, so the toast can.
 
@@ -45,13 +52,15 @@ or blocked still converts images: only the PDF task fails, and says why in the l
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from morphwheel.plugins.api import ConversionContext, ConversionError
 
 
 class PdfConverter:
     def convert(self, ctx: ConversionContext) -> None:
         target = ctx.target_id
-        if target == "combine":
+        if target in ("combine", "pdf"):
             from morphwheel.builtin.pdf_tools.combine import combine
 
             combine(ctx)
@@ -62,3 +71,8 @@ class PdfConverter:
         else:
             raise ConversionError(f"Unknown target {target!r}")
         ctx.progress(1.0)
+
+    def preview(self, path: Path, max_side: int) -> tuple[bytes, int]:
+        from morphwheel.builtin.pdf_tools.preview import preview
+
+        return preview(path, max_side)

@@ -55,7 +55,8 @@ INPUTS = [
     "photo.tiff",
     "photo.gif",
 ]
-CONVERT = {"jpeg": "JPEG", "png": "PNG", "webp": "WEBP", "avif": "AVIF", "ico": "ICO", "pdf": "PDF"}
+# An image as a PDF is the PDF tools' work since S18 (RD-70): tests/integration/test_pdf_tools*.py.
+CONVERT = {"jpeg": "JPEG", "png": "PNG", "webp": "WEBP", "avif": "AVIF", "ico": "ICO"}
 
 
 @pytest.mark.parametrize("name", INPUTS)
@@ -65,16 +66,13 @@ def test_every_input_converts_to_every_target(
 ) -> None:
     out = run(images, name, target)
     assert out.stat().st_size > 0
-    if target == "pdf":  # Pillow writes PDFs but doesn't read them
-        assert out.read_bytes().startswith(b"%PDF-")
-        return
     with Image.open(out) as im:
         assert im.format == CONVERT[target]
         if target != "ico":
             assert im.size == (64, 48)
 
 
-def test_transparency_becomes_white_for_jpg_and_pdf(images: Mapping[str, Path]) -> None:
+def test_transparency_becomes_white_for_jpg(images: Mapping[str, Path]) -> None:
     with Image.open(run(images, "alpha.png", "jpeg")) as im:
         assert im.mode == "RGB"
         r, g, b = im.getpixel((30, 30))  # type: ignore[misc]
@@ -84,7 +82,6 @@ def test_transparency_becomes_white_for_jpg_and_pdf(images: Mapping[str, Path]) 
         assert im.getpixel((30, 30))[3] == 0  # type: ignore[index]
     with Image.open(run(images, "alpha.png", "webp")) as im:
         assert im.mode == "RGBA"
-    assert run(images, "alpha.png", "pdf").read_bytes().startswith(b"%PDF-")
 
 
 def test_orientation_is_applied_and_the_tag_dropped(images: Mapping[str, Path]) -> None:
@@ -193,7 +190,7 @@ def _deep(tmp_path: Path, name: str, mode: str, value: float) -> dict[str, Path]
     return {name: path}
 
 
-@pytest.mark.parametrize("target", ["jpeg", "webp", "avif", "ico", "pdf"])
+@pytest.mark.parametrize("target", ["jpeg", "webp", "avif", "ico"])
 @pytest.mark.parametrize(
     ("name", "mode", "value"),
     [("scan16.tiff", "I;16", 32768), ("scan16.png", "I;16", 32768), ("float.tiff", "F", 0.5)],
@@ -203,9 +200,6 @@ def test_deep_grey_images_are_scaled_not_clipped(
 ) -> None:
     """A 16-bit mid-grey came out pure white, a float one black (audit 2026-11-30)."""
     out = run(_deep(tmp_path, name, mode, value), name, target)
-    if target == "pdf":
-        assert out.stat().st_size > 0
-        return
     with Image.open(out) as result:
         grey = result.convert("L")
         assert 118 <= grey.getpixel((8, 32)) <= 138  # mid-grey: not 255, not 0

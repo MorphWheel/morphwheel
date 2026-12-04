@@ -20,11 +20,6 @@ Rules:
   bundled directory are builtin, every other one is third-party. A third-party plugin that claims
   a builtin's id is broken (workers key converters by plugin id, so a collision would route its
   targets to the builtin converter). A bundled manifest that fails is a packaging bug and raises.
-- **A bundled plugin can be held back** (``HELD_BACK``): it ships, its manifest is validated and
-  its id is taken, but its targets are not offered. The PDF tools are held back until the wheel
-  has their layouts and the Combine window (RD-69): a Combine dropped today would write a file
-  with no confirmation, which DC-9 forbids. ``include_held`` is for the tests and the build's
-  smoke test, which run the converter in real workers.
 - A broken plugin carries a :class:`BrokenKind` for the Plugins page's translated headline (D3a)
   and a raw English ``reason`` for the details and the log, as the settings window does for the
   settings file's problems.
@@ -50,9 +45,8 @@ from morphwheel.plugins.manifest import (
 
 log = logging.getLogger("morphwheel.plugins.discovery")
 
-# What the bundled directory holds, and which of it isn't offered yet.
+# What the bundled directory holds.
 BUILTIN_IDS: frozenset[str] = frozenset({BUILTIN_PLUGIN_ID, PDF_TOOLS_PLUGIN_ID})
-HELD_BACK: frozenset[str] = frozenset({PDF_TOOLS_PLUGIN_ID})
 
 
 class BrokenKind(StrEnum):
@@ -87,13 +81,11 @@ class Discovery:
         return {m.plugin.id: m for m in self.plugins}
 
 
-def discover(
-    user_dir: Path, *, builtin_dir: Path = BUILTIN_DIR, include_held: bool = False
-) -> Discovery:
+def discover(user_dir: Path, *, builtin_dir: Path = BUILTIN_DIR) -> Discovery:
     """Scan ``builtin_dir`` and ``user_dir``. Never imports, never raises for a user folder."""
     bundled = _builtin(builtin_dir)
-    taken = {m.plugin.id for m in bundled}  # a held-back id is taken too
-    plugins = [m for m in bundled if include_held or m.plugin.id not in HELD_BACK]
+    taken = {m.plugin.id for m in bundled}
+    plugins = list(bundled)
     broken: list[BrokenPlugin] = []
     error: str | None = None
     try:
@@ -132,7 +124,8 @@ def _builtin(directory: Path) -> list[Manifest]:
         raise ManifestError(
             f"bundled plugins: expected {sorted(BUILTIN_IDS)}, found {sorted(found)}"
         )
-    return manifests
+    # The image converter first: it was the only one for a long time, and lists start with it.
+    return sorted(manifests, key=lambda m: (m.plugin.id != BUILTIN_PLUGIN_ID, m.plugin.id))
 
 
 # --------------------------------------------------------------------------- one folder

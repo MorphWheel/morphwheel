@@ -15,6 +15,7 @@ class ErrorCode(StrEnum):
     UNSUPPORTED_ANIMATED = "unsupported_animated"  # animated images are out of MVP scope
     ENGINE_MISSING = "engine_missing"  # e.g. HEIC support is not installed (A6)
     PASSWORD_PROTECTED = "password_protected"  # the file opens only with a password (S16)
+    TOO_MANY_PAGES = "too_many_pages"  # a document longer than a converter takes (RD-70)
     NOT_SMALLER = "not_smaller"  # Compress produced nothing smaller, so the output was discarded
     WRITE_FAILED = "write_failed"
     NO_SPACE = "no_space"
@@ -36,6 +37,7 @@ SEVERITY: Mapping[ErrorCode, Severity] = MappingProxyType(
         ErrorCode.UNSUPPORTED_ANIMATED: Severity.ERROR,
         ErrorCode.ENGINE_MISSING: Severity.ERROR,
         ErrorCode.PASSWORD_PROTECTED: Severity.ERROR,
+        ErrorCode.TOO_MANY_PAGES: Severity.ERROR,
         ErrorCode.NOT_SMALLER: Severity.INFO,
         ErrorCode.WRITE_FAILED: Severity.ERROR,
         ErrorCode.NO_SPACE: Severity.ERROR,

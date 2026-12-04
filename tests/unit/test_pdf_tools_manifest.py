@@ -1,14 +1,11 @@
-"""The bundled PDF tools as the GUI sees them (S17): the manifest, the hold-back, the wheel plan.
+"""The bundled PDF tools as the GUI sees them (S17, S18): the manifest and the wheel plan.
 
-The GUI reads ``plugin.toml`` and nothing else (R5). Until the wheel has the document layouts and
-the Combine window (S18) the plugin ships but is not offered (RD-69): discovery validates it and
-keeps its id taken, and leaves its targets out. What the wheel will show once it is offered is
-planned here from the real manifests, so S18 starts from a proven layout.
+The GUI reads ``plugin.toml`` and nothing else (R5). The wheel's layouts for images, PDFs and the
+two together are planned here from the real manifests (DC-5 to DC-7, RD-70).
 """
 
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -23,7 +20,7 @@ from morphwheel.core.catalog import (
 )
 from morphwheel.core.formats import FileInfo, FormatId
 from morphwheel.plugins.api import API_VERSION
-from morphwheel.plugins.discovery import BUILTIN_IDS, HELD_BACK, BrokenKind, discover
+from morphwheel.plugins.discovery import BUILTIN_IDS, BrokenKind, discover
 from morphwheel.plugins.manifest import (
     BUILTIN_PLUGIN_ID,
     MANIFEST_NAME,
@@ -52,7 +49,7 @@ def test_the_manifest_declares_combine_and_the_two_page_targets() -> None:
     assert PDF_TOOLS.plugin.api == API_VERSION == (0, 2)  # many files in, many out
     assert PDF_TOOLS.plugin.entry == "morphwheel.builtin.pdf_tools.converter:PdfConverter"
     by_id = {t.id: t for t in PDF_TOOLS.targets}
-    assert sorted(by_id) == ["combine", "pages_jpeg", "pages_png"]
+    assert sorted(by_id) == ["combine", "pages_jpeg", "pages_png", "pdf"]
     combine = by_id["combine"]
     assert (combine.kind, combine.output_format, combine.slot) == (
         TargetKind.COMBINE,
@@ -60,7 +57,15 @@ def test_the_manifest_declares_combine_and_the_two_page_targets() -> None:
         SlotPos.W,
     )
     assert F.PDF in combine.accepts  # a merge is a Combine of PDFs
-    assert combine.accepts - {F.PDF} == next(t for t in IMAGES.targets if t.id == "pdf").accepts
+    one = by_id["pdf"]  # one image as a PDF: the same code as Combine (RD-70)
+    assert (one.kind, one.output_format, one.slot, one.fanout) == (
+        TargetKind.CONVERT,
+        F.PDF,
+        SlotPos.SW,
+        False,
+    )
+    assert combine.accepts - {F.PDF} == one.accepts
+    assert "pdf" not in {t.id for t in IMAGES.targets}
     for tid, output, slot in (("pages_jpeg", F.JPEG, SlotPos.N), ("pages_png", F.PNG, SlotPos.NE)):
         target = by_id[tid]
         assert (target.kind, target.fanout, target.output_format, target.slot) == (
@@ -84,26 +89,22 @@ def test_a_third_party_plugin_cannot_be_named_like_a_bundled_library(module: str
         parse_manifest(text, directory=Path("C:/plugins/com.example.x"), is_builtin=False)
 
 
-# --------------------------------------------------------------------------- held back
-def test_the_pdf_tools_ship_but_are_not_offered_yet(tmp_path: Path) -> None:
+# --------------------------------------------------------------------------- bundled
+def test_both_bundled_plugins_are_offered(tmp_path: Path) -> None:
     assert frozenset({BUILTIN_PLUGIN_ID, PDF_TOOLS_PLUGIN_ID}) == BUILTIN_IDS
-    assert frozenset({PDF_TOOLS_PLUGIN_ID}) == HELD_BACK
     offered = discover(tmp_path / "plugins")
-    assert [m.plugin.id for m in offered.plugins] == ["pillow_images"]
+    assert [m.plugin.id for m in offered.plugins] == ["pillow_images", "pdf_tools"]
+    assert all(m.is_builtin for m in offered.plugins)
     registry = build_registry(offered, PluginPrefs())
-    assert {t.provider for t in registry.targets} == {"pillow_images"}
-    assert [s.plugin_id for s in registry.specs] == ["pillow_images"]  # no worker loads it
+    assert {t.provider for t in registry.targets} == {"pdf_tools", "pillow_images"}
+    assert {s.plugin_id: s.directory for s in registry.specs} == {
+        "pdf_tools": None,
+        "pillow_images": None,
+    }
+    Catalog.of(registry.targets)  # no slot is claimed twice
 
 
-def test_the_tests_and_the_build_check_can_ask_for_everything(tmp_path: Path) -> None:
-    everything = discover(tmp_path / "plugins", include_held=True)
-    assert [m.plugin.id for m in everything.plugins] == ["pdf_tools", "pillow_images"]
-    assert all(m.is_builtin for m in everything.plugins)
-    specs = build_registry(everything, PluginPrefs()).specs
-    assert {s.plugin_id: s.directory for s in specs} == {"pdf_tools": None, "pillow_images": None}
-
-
-def test_a_held_back_id_is_taken_all_the_same(tmp_path: Path) -> None:
+def test_a_bundled_id_is_taken(tmp_path: Path) -> None:
     """A user plugin can't slip in under the id the bundled converter is keyed by."""
     folder = tmp_path / "plugins" / "pdf_tools"
     folder.mkdir(parents=True)
@@ -114,9 +115,17 @@ def test_a_held_back_id_is_taken_all_the_same(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     d = discover(tmp_path / "plugins")
-    assert [m.plugin.id for m in d.plugins] == ["pillow_images"]
+    assert [m.plugin.id for m in d.plugins] == ["pillow_images", "pdf_tools"]
     (broken,) = d.broken
     assert (broken.kind, broken.plugin_id) == (BrokenKind.ID_TAKEN, "pdf_tools")
+
+
+def test_ico_is_in_the_more_menu_and_counts_toward_its_limit(tmp_path: Path) -> None:
+    """DC-6: the west slot is Combine's. ICO has no slot, so it is the More arc's first item."""
+    ico = next(t for t in IMAGES.targets if t.id == "ico")
+    assert ico.slot is None
+    registry = build_registry(discover(tmp_path / "plugins"), PluginPrefs())
+    assert registry.more_overflow == 0  # one of six
 
 
 def test_a_bundle_without_the_pdf_tools_is_a_packaging_bug(tmp_path: Path) -> None:
@@ -130,17 +139,10 @@ def test_a_bundle_without_the_pdf_tools_is_a_packaging_bug(tmp_path: Path) -> No
 
 
 # --------------------------------------------------------------------------- the wheel plan
-def test_why_it_is_held_back_the_w_slot_is_still_icos() -> None:
-    """Combine and ICO both claim W for images until ICO moves to More (DC-6, S18)."""
-    with pytest.raises(ValueError, match="slot w claimed twice for image files"):
-        Catalog.of([*IMAGES.targets, *PDF_TOOLS.targets])
-
-
 @pytest.fixture
 def catalog() -> Catalog:
-    """Both manifests, with ICO in the More arc as DC-6 decided and S18 will do."""
-    images = [replace(t, slot=None) if t.id == "ico" else t for t in IMAGES.targets]
-    return Catalog.of([*images, *PDF_TOOLS.targets])
+    """Both manifests, as the app builds its catalog."""
+    return Catalog.of([*PDF_TOOLS.targets, *IMAGES.targets])
 
 
 def test_one_pdf_shows_its_pages_as_jpg_and_png(catalog: Catalog) -> None:
@@ -191,5 +193,5 @@ def test_every_file_of_a_combine_goes_to_the_pdf_tools(catalog: Catalog) -> None
         member = catalog.route("combine", fmt)
         assert member is not None
         assert member.provider == "pdf_tools"
-    assert catalog.route("pdf", F.JPEG).provider == "pillow_images"  # type: ignore[union-attr]
+    assert catalog.route("pdf", F.JPEG).provider == "pdf_tools"  # type: ignore[union-attr]
     assert catalog.route("pages_jpeg", F.JPEG) is None
