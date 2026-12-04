@@ -67,6 +67,7 @@ from morphwheel.plugins.loader import ConverterCache, PluginLoadError, PluginSpe
 
 _ENOSPC_WINERROR = 112  # ERROR_DISK_FULL
 _PROGRESS_STEP = 0.05
+_PROGRESS_SECONDS = 5.0  # slow progress is still reported this often: it restarts the limit
 
 
 # --------------------------------------------------------------------------- messages
@@ -132,6 +133,7 @@ class _Context:
         self._folder = folder
         self._send = send
         self._last = -1.0
+        self._sent_at = time.monotonic()
 
     @property
     def input_path(self) -> Path:
@@ -165,8 +167,14 @@ class _Context:
         if self._send is None:
             return
         fraction = min(1.0, max(0.0, float(fraction)))
-        if fraction >= 1.0 or fraction - self._last >= _PROGRESS_STEP:
+        now = time.monotonic()
+        if (
+            fraction >= 1.0
+            or fraction - self._last >= _PROGRESS_STEP
+            or (fraction > self._last and now - self._sent_at >= _PROGRESS_SECONDS)
+        ):
             self._last = fraction
+            self._sent_at = now
             self._send(Progress(self._task.job_id, self._task.task_id, fraction))
 
 

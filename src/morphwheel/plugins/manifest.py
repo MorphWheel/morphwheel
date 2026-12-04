@@ -43,7 +43,8 @@ from morphwheel.plugins.loader import top_module
 MANIFEST_NAME = "plugin.toml"
 MAX_MANIFEST_BYTES = 64 * 1024  # a manifest is a few hundred bytes; more is not one
 MAX_LABEL = 16  # fits a wheel slot
-BUILTIN_PLUGIN_ID = "pillow_images"  # the one bundled plugin, under ``BUILTIN_DIR``
+BUILTIN_PLUGIN_ID = "pillow_images"  # the bundled image converter, under ``BUILTIN_DIR``
+PDF_TOOLS_PLUGIN_ID = "pdf_tools"  # the bundled PDF tools (RD-63), beside it
 _PLUGIN_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _TARGET_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _ENTRY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$")
@@ -127,10 +128,18 @@ def builtin_manifest() -> Manifest:
     Located by path, not by import: the GUI never imports anything under ``builtin`` (R5), and the
     frozen app ships ``plugin.toml`` as a data file next to the code (phase-4 §8).
     """
-    return load_manifest(BUILTIN_DIR / BUILTIN_PLUGIN_ID / MANIFEST_NAME, is_builtin=True)
+    return bundled_manifest(BUILTIN_PLUGIN_ID)
 
 
-RESERVED_TOP_NAMES = frozenset({"morphwheel", "PIL", "pillow_heif"})  # the app and what it bundles
+def bundled_manifest(plugin_id: str) -> Manifest:
+    """A bundled plugin's manifest, by the folder it lives in under ``BUILTIN_DIR``."""
+    return load_manifest(BUILTIN_DIR / plugin_id / MANIFEST_NAME, is_builtin=True)
+
+
+# The app and what it bundles: a plugin's own module can't have one of these names.
+RESERVED_TOP_NAMES = frozenset(
+    {"morphwheel", "PIL", "pillow_heif", "pypdf", "pypdfium2", "pypdfium2_raw"}
+)
 
 
 def _reserved_name(top: str) -> bool:

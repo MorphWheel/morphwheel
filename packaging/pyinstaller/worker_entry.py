@@ -10,8 +10,8 @@ The process is only ever started by ``multiprocessing``: its command line carrie
 takes over and runs ``morphwheel.engine.worker_main.worker_loop``. Started by hand, it says so and
 exits.
 
-The imports below make the worker's code, and the builtin converter it loads by name, part of this
-executable's bundle. Nothing here may import Qt (R2).
+The imports below make the worker's code, and the builtin converters it loads by name, part of
+this executable's bundle. Nothing here may import Qt (R2).
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from __future__ import annotations
 import multiprocessing
 import sys
 
+import morphwheel.builtin.pdf_tools.converter
 import morphwheel.builtin.pillow_images.converter
 import morphwheel.engine.worker_main  # noqa: F401  the pickled Process target lives here
 

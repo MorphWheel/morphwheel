@@ -8,6 +8,15 @@ component of its own (``aom/``: the AV1 encoder inside Pillow's libavif, whose t
 license file omits). The spec adds the result to the bundle as ``licenses/<name>/<file>``;
 ``THIRD_PARTY_NOTICES.md`` is the human summary.
 
+pypdfium2 is collected whole (``WHOLE_TREES``): its wheel carries one text per library compiled
+into PDFium, in files named after the library, sorted into folders by the builds they apply to.
+The folders for other builds are left out: Android, the musl Linux wheels, and the V8 and XFA
+build (the Windows wheel has no JavaScript engine; a test holds that).
+
+``FORBIDDEN_PACKAGES`` are the libraries that must never reach the installer (A6, DC-4, DC-15):
+the spec excludes them and refuses to build while one is importable, and the release workflow
+checks the same before it builds.
+
 Qt-free and importable by the spec (``packaging/pyinstaller`` put on ``sys.path`` for the import,
 then taken off) and by a test.
 """
@@ -19,7 +28,27 @@ import sys
 from importlib import metadata
 from pathlib import Path
 
-RUNTIME_DISTRIBUTIONS = ("PySide6_Essentials", "shiboken6", "Pillow", "platformdirs", "tomli_w")
+RUNTIME_DISTRIBUTIONS = (
+    "PySide6_Essentials",
+    "shiboken6",
+    "Pillow",
+    "platformdirs",
+    "tomli_w",
+    "pypdf",
+    "pypdfium2",
+)
+# Distributions whose whole ``licenses`` tree ships, less the folders that are for other builds.
+WHOLE_TREES = {"pypdfium2": frozenset({"android", "cibw_musl", "pbin_musl", "v8_xfa"})}
+# Import names that must never be bundled, and why.
+FORBIDDEN_PACKAGES = {
+    "pillow_heif": "GPL-2.0 (x265); HEIC is an opt-in download (A6)",
+    "fitz": "PyMuPDF, AGPL-3.0 (DC-4)",
+    "pymupdf": "AGPL-3.0 (DC-4)",
+    "pdf2docx": "needs PyMuPDF, AGPL-3.0 (DC-4)",
+    "pypandoc": "pandoc, GPL-2.0-or-later",
+    "img2pdf": "LGPL-3.0 (DC-15)",
+    "fpdf": "fpdf2, LGPL-3.0 (DC-15)",
+}
 QT_DISTRIBUTIONS = ("PySide6_Essentials", "shiboken6")  # LGPL-3.0: the text is not in the wheels
 _LICENSE_FILE = re.compile(r"(licen[cs]e|copying|notice|authors)", re.IGNORECASE)
 _TEXT_SUFFIXES = {"", ".txt", ".md", ".rst"}
@@ -50,6 +79,12 @@ def license_files() -> list[tuple[Path, str]]:
     for name in RUNTIME_DISTRIBUTIONS:
         dist = metadata.distribution(name)
         folder = f"{_normalised(dist.metadata['Name'])}-{dist.version}"
+        if name in WHOLE_TREES:
+            tree = _whole_tree(dist, folder, WHOLE_TREES[name])
+            if not tree:
+                raise LicenseError(f"{name} {dist.version} ships no license file")
+            found += tree
+            continue
         files = [
             Path(str(dist.locate_file(f)))
             for f in dist.files or []
@@ -76,6 +111,41 @@ def license_files() -> list[tuple[Path, str]]:
     return found
 
 
+def _whole_tree(
+    dist: metadata.Distribution, folder: str, skip: frozenset[str]
+) -> list[tuple[Path, str]]:
+    """Every file under the distribution's ``licenses`` folder, keeping its subfolders, except
+    those under a folder named in ``skip``."""
+    found: list[tuple[Path, str]] = []
+    for f in dist.files or []:
+        parts = Path(str(f)).parts
+        if "licenses" not in parts or not parts[0].endswith(".dist-info"):
+            continue
+        inside = parts[parts.index("licenses") + 1 :]
+        if not inside or skip.intersection(inside[:-1]):
+            continue
+        src = Path(str(dist.locate_file(f)))
+        if src.is_file():
+            found.append((src, "/".join((folder, *inside[:-1]))))
+    return found
+
+
+def forbidden_present() -> list[str]:
+    """The forbidden packages that are importable here, each with its reason."""
+    from importlib.util import find_spec
+
+    return [f"{name}: {why}" for name, why in FORBIDDEN_PACKAGES.items() if find_spec(name)]
+
+
 def datas() -> list[tuple[str, str]]:
     """PyInstaller ``datas`` entries: each text under ``licenses/<folder>/``."""
     return [(str(src), f"licenses/{folder}") for src, folder in license_files()]
+
+
+if __name__ == "__main__":  # the release workflow: python bundle_licenses.py --check-forbidden
+    if sys.argv[1:] != ["--check-forbidden"]:
+        sys.exit("usage: bundle_licenses.py --check-forbidden")
+    present = forbidden_present()
+    for line in present:
+        print(f"installed in the build environment, and never bundled: {line}")
+    sys.exit(1 if present else 0)

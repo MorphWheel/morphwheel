@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from morphwheel.plugins import discovery
-from morphwheel.plugins.discovery import BUILTIN_IDS, BrokenKind, discover
+from morphwheel.plugins.discovery import BUILTIN_IDS, HELD_BACK, BrokenKind, discover
 from morphwheel.plugins.loader import PluginSpec, load_converter
 from morphwheel.plugins.manifest import (
     MANIFEST_NAME,
@@ -80,7 +80,7 @@ def junction(link: Path, target: Path) -> None:
 # --------------------------------------------------------------------------- the builtin
 def test_builtin_only_when_the_user_folder_is_missing(tmp_path: Path) -> None:
     d = discover(tmp_path / "plugins")
-    assert [m.plugin.id for m in d.plugins] == sorted(BUILTIN_IDS)
+    assert [m.plugin.id for m in d.plugins] == sorted(BUILTIN_IDS - HELD_BACK)
     assert d.plugins[0].is_builtin
     assert d.plugins[0].targets == builtin_manifest().targets
     assert d.broken == ()

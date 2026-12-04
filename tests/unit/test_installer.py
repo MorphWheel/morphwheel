@@ -164,6 +164,14 @@ def test_pillow_heif_is_refused_and_there_is_no_heic_checkbox(iss: str) -> None:
     assert "install-heic" not in iss  # RD-30: the in-app consent flow is the only HEIC path
 
 
+def test_pymupdf_is_refused_and_pdfium_is_required(iss: str) -> None:
+    agpl = re.search(r"^#if .*pymupdf.*fitz.*\n\s*#error (.*)$", iss, re.MULTILINE)
+    assert agpl is not None
+    assert "AGPL" in agpl.group(1)
+    pdfium = re.search(r"^#if !FileExists\(.*pypdfium2_raw.pdfium\.dll.*\n\s*#error", iss, re.M)
+    assert pdfium is not None
+
+
 def test_every_user_string_is_a_custom_message(iss: str) -> None:
     """Strings of ours live under a language prefix (D3a); Inno's own are {cm:...} references."""
     for key in ("ElevatedRefused", "DeleteDataQuestion"):

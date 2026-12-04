@@ -32,6 +32,7 @@ from pathlib import Path
 
 HERE = Path(SPECPATH).resolve()  # noqa: F821 - SPECPATH is injected by PyInstaller
 sys.path.insert(0, str(HERE))
+from bundle_licenses import FORBIDDEN_PACKAGES, forbidden_present  # noqa: E402
 from bundle_licenses import datas as license_datas  # noqa: E402
 
 sys.path.remove(str(HERE))
@@ -46,8 +47,13 @@ WORKER_NAME = "morphwheel-worker"
 VERSION_FILE = str(HERE / "file_version_info.txt")
 
 EXCLUDES = [
-    # Decision A6: pillow-heif wheels are GPLv2 (x265). It must never be bundled.
-    "pillow_heif",
+    # Never bundled: pillow-heif (GPLv2, A6), PyMuPDF (AGPL, DC-4), the LGPL PDF writers (DC-15).
+    *FORBIDDEN_PACKAGES,
+    # pypdf uses either when it finds one, for AES-encrypted PDFs. Combine refuses every
+    # encrypted PDF, so neither is wanted, and a build must not differ by what happens to be
+    # installed beside it.
+    "cryptography",
+    "Crypto",
     # Qt modules Morphwheel doesn't use (keeps the build small; revisit if a sprint needs one).
     "PySide6.QtQml",
     "PySide6.QtQuick",
@@ -71,11 +77,11 @@ EXCLUDES = [
 # The worker must not contain Qt at all (R2, A5a).
 WORKER_EXCLUDES = [*EXCLUDES, "PySide6", "shiboken6"]
 
+# The bundled plugins' manifests: the GUI reads them by path and never imports the code (R5).
+BUNDLED_PLUGINS = ("pillow_images", "pdf_tools")
 DATAS = [
-    (
-        str(SRC / "morphwheel" / "builtin" / "pillow_images" / "plugin.toml"),
-        "morphwheel/builtin/pillow_images",
-    )
+    (str(SRC / "morphwheel" / "builtin" / plugin / "plugin.toml"), f"morphwheel/builtin/{plugin}")
+    for plugin in BUNDLED_PLUGINS
 ]
 FLUENT = SRC / "morphwheel" / "ui" / "wheel" / "fluent"
 if not any(FLUENT.glob("*.svg")):  # an empty glob would abort the build without a word on why
@@ -157,6 +163,31 @@ qt_in_worker = sorted(
 )
 if qt_in_worker:
     raise SystemExit(f"morphwheel.spec: the worker analysis pulled in Qt: {qt_in_worker[:5]}")
+
+
+def _top_names(analysis) -> set[str]:
+    pure = analysis.pure
+    names = pure.filenames() if hasattr(pure, "filenames") else [name for name, _, _ in pure]
+    return {name.split(".")[0] for name in names}
+
+
+# Nothing forbidden in either executable, whatever the build environment has installed (A6,
+# DC-4, DC-15). The excludes above are what keeps them out; this is the proof.
+for label, analysis in (("GUI", gui), ("worker", worker)):
+    bundled = sorted(_top_names(analysis) & set(FORBIDDEN_PACKAGES))
+    if bundled:
+        raise SystemExit(f"morphwheel.spec: the {label} analysis pulled in {bundled}")
+for line in forbidden_present():
+    print(f"morphwheel.spec: installed here and excluded from the build: {line}")
+
+# The PDF libraries are converter code: the worker has them, the GUI never imports them (R5).
+PDF_LIBRARIES = {"pypdf", "pypdfium2", "pypdfium2_raw"}
+if _top_names(gui) & PDF_LIBRARIES:
+    raise SystemExit("morphwheel.spec: the GUI analysis pulled in a PDF library (R5)")
+if not PDF_LIBRARIES <= _top_names(worker):
+    raise SystemExit("morphwheel.spec: the worker analysis is missing a PDF library")
+if not any(_name(dest) == "pdfium.dll" for dest, _, _ in [*worker.binaries, *worker.datas]):
+    raise SystemExit("morphwheel.spec: pdfium.dll was not collected for the worker")
 
 gui_pyz = PYZ(gui.pure)  # noqa: F821
 worker_pyz = PYZ(worker.pure)  # noqa: F821

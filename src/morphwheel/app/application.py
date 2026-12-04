@@ -47,7 +47,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication, QScreen
 from PySide6.QtWidgets import QApplication
 
 from morphwheel import __version__, i18n
-from morphwheel.app import collector
+from morphwheel.app import collector, selfcheck
 from morphwheel.app.controller import Controller
 from morphwheel.app.updates import Updater
 from morphwheel.core.catalog import Catalog, Target
@@ -960,10 +960,15 @@ class Application:
     ) -> int:
         """A5a: start the pool, report each worker, exit non-zero if any loaded Qt. The frozen
         build's smoke test, so it also loads the wheel's icons and the windows' icons, which need
-        Qt's SVG plugin and the bundled files, and fails if one doesn't load (RD-36, RD-44)."""
+        Qt's SVG plugin and the bundled files, and fails if one doesn't load (RD-36, RD-44).
+        It runs the bundled PDF tools once in those workers too (S17): they need a library file
+        that only a complete build carries. They are checked whether or not they are offered."""
+        everything = discover(self.paths.plugins_dir, include_held=True)
+        self.pool.reconfigure(build_registry(everything, self.registry.prefs).specs)
         self.pool.start()
         try:
             infos = self.pool.wait_ready()
+            pdf_problem = selfcheck.check_pdf_tools(self.pool)
         finally:
             self.pool.shutdown()
         ok = len(infos) == self.pool.size and not any(i.qt_loaded for i in infos)
@@ -982,13 +987,19 @@ class Application:
         window_icons = "OK" if not missing else "FAILED (" + ", ".join(missing) + ")"
         log.info("window icons: %s", window_icons)
         print(f"window icons: {window_icons}")
+        pdf_tools = "OK" if pdf_problem is None else f"FAILED ({pdf_problem})"
+        log.info("pdf tools: %s", pdf_tools)
+        print(f"pdf tools: {pdf_tools}")
         verdict = "OK" if ok else f"FAILED ({len(infos)} of {self.pool.size} ready)"
         if ok and broken:
             verdict = "FAILED (wheel icons)"
         elif ok and missing:
             verdict = "FAILED (window icons)"
+        elif ok and pdf_problem is not None:
+            verdict = "FAILED (pdf tools)"
         print(f"worker check: {verdict}")
-        return EXIT_OK if ok and not broken and not missing else EXIT_FAILED
+        passed = ok and not broken and not missing and pdf_problem is None
+        return EXIT_OK if passed else EXIT_FAILED
 
 
 def install_heic(paths: AppPaths) -> int:

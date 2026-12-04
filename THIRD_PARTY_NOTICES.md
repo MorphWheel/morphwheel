@@ -19,6 +19,8 @@ build ships.
 | Pillow | 13.0.0 | MIT-CMU (HPND) | `licenses\pillow-13.0.0\LICENSE`, which also carries the texts of the libraries compiled into it (next section) |
 | platformdirs | 4.13.4 | MIT | `licenses\platformdirs-4.13.4\LICENSE` |
 | tomli-w | 1.2.0 | MIT | `licenses\tomli-w-1.2.0\LICENSE` |
+| pypdf | 7.2.0 | BSD-3-Clause | `licenses\pypdf-7.2.0\LICENSE` |
+| pypdfium2 | 5.15.2 | BSD-3-Clause or Apache-2.0 (the bindings); its reference pages CC-BY-4.0 | `licenses\pypdfium2-5.15.2\LICENSES\`, and the texts of PDFium and the libraries compiled into it in `licenses\pypdfium2-5.15.2\BUILD_LICENSES\` (the section *Inside pypdfium2*) |
 | Fluent UI System Icons (four icons on the wheel: Arrow Minimize, Document PDF, More Horizontal, Dismiss; five in the Settings window: Settings, Image Arrow Counterclockwise, Puzzle Piece, Info, Arrow Sync; 20 px regular) | commit a3de632 of microsoft/fluentui-system-icons | MIT | `licenses\fluentui-system-icons\LICENSE.txt` |
 
 ### Inside Python's Windows build
@@ -73,6 +75,45 @@ are therefore shipped separately.
 Not in this build: libimagequant (GPL-3.0), raqm and FriBiDi (LGPL-2.1), and the rav1e and SVT-AV1
 encoders. Pillow's generic SBOM lists them among the libraries its wheels *may* link; the Windows
 wheel does not, and a test (`tests/unit/test_packaging.py`) fails if a Pillow upgrade changes that.
+
+### Inside pypdfium2
+
+pypdfium2 carries PDFium, the PDF renderer of Chromium, as one file, `pdfium.dll` (build
+159.0.8149.0). It renders a PDF's pages as images. The wheel ships one text per library compiled
+into that file, and the installer ships them as the wheel does, under
+`licenses\pypdfium2-5.15.2\BUILD_LICENSES\`. A text that reads `#include ./SHARED/Apache-2.0.txt`
+stands for the Apache License in the `SHARED` folder beside it.
+
+| Library in PDFium | License | Text |
+|---|---|---|
+| PDFium | BSD-3-Clause | `pdfium.txt` |
+| Abseil | Apache-2.0 | `abseil.txt` |
+| Anti-Grain Geometry 2.3 | Anti-Grain Geometry license (permissive) | `agg23.txt` |
+| brotli (in PDFium) | MIT | `pbin_and_sbuild\brotli.txt` |
+| dragonbox | Apache-2.0 with LLVM exceptions, or Boost Software License 1.0 | `dragonbox-Apache2-LLVM.txt`, `dragonbox-Boost.txt` |
+| fast_float | MIT | `fast_float.txt` |
+| FreeType (in PDFium) | FreeType License (FTL) | `freetype.txt` |
+| HarfBuzz (in PDFium) | MIT ("Old MIT") | `harfbuzz.txt` |
+| Highway | Apache-2.0 | `highway.txt` |
+| ICU | Unicode License V3 | `icu.txt` |
+| Little CMS (in PDFium) | MIT | `lcms.txt` |
+| libjpeg-turbo (in PDFium) | IJG, BSD-3-Clause and zlib (its three component licenses) | `libjpeg_turbo.md`, `libjpeg_turbo.ijg` |
+| OpenJPEG (in PDFium) | BSD-2-Clause | `libopenjpeg.txt` |
+| libpng (in PDFium) | PNG Reference Library License v2 | `libpng.txt` |
+| libtiff (in PDFium) | libtiff license (MIT-style) | `libtiff.txt` |
+| libyuv | BSD-3-Clause | `pbin_and_sbuild\libyuv.txt` |
+| LLVM runtime libraries (libc++) | Apache-2.0 with LLVM exceptions; older parts under the University of Illinois/NCSA and MIT licenses | `all_except_musl\llvm-libc.txt` |
+| simdutf | MIT | `simdutf.txt` |
+| zlib (in PDFium) | zlib license | `zlib.txt` |
+| pdfium-binaries (build scripts) | MIT | `pdfium-binaries.txt` |
+
+Not in this build: the V8 JavaScript engine and XFA forms. The wheel's own build record lists no
+such feature, so a script inside a PDF has nothing to run it, and a test
+(`tests/unit/test_packaging.py`) fails if an upgrade changes that. The wheel also carries texts
+for its Android and musl Linux builds; they don't apply to the Windows file and are not shipped.
+
+Never part of the installer: PyMuPDF (AGPL-3.0) and anything that needs it, pandoc (GPL), and the
+LGPL PDF writers img2pdf and fpdf2. The build refuses to run with one of them in it.
 
 ### Microsoft Visual C++ Runtime
 

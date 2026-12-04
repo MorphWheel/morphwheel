@@ -1,0 +1,36 @@
+# The builtin PDF tools (RD-63, RD-69). Read by the GUI with tomllib; the converter module is
+# imported in worker processes only. The slots are honored because this manifest is found in the
+# bundled builtin/ directory, never because of its id.
+
+[plugin]
+id = "pdf_tools"
+name = "PDF tools"
+version = "0.1.0"
+api = "0.2"
+entry = "morphwheel.builtin.pdf_tools.converter:PdfConverter"
+
+# Images and PDFs, in the order given, into one PDF. With PDFs only it is a merge.
+[[targets]]
+id = "combine"
+label = "Combine"
+kind = "combine"
+output = "pdf"
+accepts = ["jpeg", "png", "webp", "avif", "heic", "bmp", "tiff", "gif", "pdf"]
+slot = "w"
+
+# A PDF's pages as images: one page gives a file, several give a folder of pages.
+[[targets]]
+id = "pages_jpeg"
+label = "JPG"
+output = "jpeg"
+fanout = true
+accepts = ["pdf"]
+slot = "n"
+
+[[targets]]
+id = "pages_png"
+label = "PNG"
+output = "png"
+fanout = true
+accepts = ["pdf"]
+slot = "ne"

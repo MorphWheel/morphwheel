@@ -87,8 +87,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m pytest -q
 
-      - name: No pillow-heif in the build environment (A6)
-        run: python -c "import importlib.util, sys; sys.exit(1 if importlib.util.find_spec('pillow_heif') else 0)"
+      - name: No pillow-heif or other forbidden library in the build environment (A6)
+        run: python packaging/pyinstaller/bundle_licenses.py --check-forbidden
 
       - name: Translations (every .ts into a .qm, bundled by the spec)
         run: python tools/translations.py release

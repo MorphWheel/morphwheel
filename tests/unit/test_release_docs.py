@@ -99,6 +99,28 @@ def test_the_notices_list_every_library_in_pillows_license_file() -> None:
     _row(NOTICES, "dav1d")
 
 
+def test_the_notices_name_every_text_shipped_for_pdfium() -> None:
+    import json
+
+    import pypdfium2_raw
+
+    version = metadata.version("pypdfium2")
+    build_texts = [
+        src
+        for src, folder in license_files()
+        if folder.startswith(f"pypdfium2-{version}/BUILD_LICENSES") and "SHARED" not in folder
+    ]
+    assert len(build_texts) >= 20
+    for src in build_texts:
+        assert f"{src.name}`" in NOTICES, src.name
+    record = json.loads(
+        (Path(pypdfium2_raw.__file__).parent / "version.json").read_text(encoding="utf-8")
+    )
+    build = ".".join(str(record[k]) for k in ("major", "minor", "build", "patch"))
+    assert f"build\n{build}" in NOTICES or f"build {build}" in NOTICES
+    assert "V8 JavaScript engine" in NOTICES.split("### Inside pypdfium2")[1]
+
+
 def test_the_notices_name_the_extra_texts_and_their_bundle_folders() -> None:
     folders = {folder for _, folder in license_files() if folder in ("Qt", "aom")} | {
         p.name for p in EXTRA_TEXTS.iterdir() if p.is_dir()

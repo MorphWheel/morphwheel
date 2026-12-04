@@ -16,9 +16,12 @@ ROOT = Path(__file__).resolve().parents[2]
 PACKAGING = ROOT / "packaging" / "pyinstaller"
 sys.path.insert(0, str(PACKAGING))
 from bundle_licenses import (  # noqa: E402
+    FORBIDDEN_PACKAGES,
     QT_DISTRIBUTIONS,
     RUNTIME_DISTRIBUTIONS,
+    WHOLE_TREES,
     datas,
+    forbidden_present,
     license_files,
 )
 
@@ -45,9 +48,16 @@ def test_every_runtime_dependency_ships_a_license_text() -> None:
             continue  # LGPL-3.0: no grant text in the wheels; packaging/licenses/ (next test)
         assert any(f.startswith(name.lower().replace("-", "_")) for f in folders), name
     assert any(f.startswith("python_3.") for f in folders)
-    for src, _ in pairs:
+    shipped = {(folder, src.name) for src, folder in pairs}
+    for src, folder in pairs:
         assert src.is_file()
-        assert src.stat().st_size > 100  # a text, not an empty file (Qt ships a 470-byte reference)
+        if src.stat().st_size > 100:  # a text, not an empty file (Qt ships a 470-byte reference)
+            continue
+        # PDFium's wheel points at a shared text instead of repeating it: that text must ship.
+        line = src.read_text(encoding="utf-8").strip()
+        assert line.startswith("#include ./"), (src.name, line)
+        target = line.removeprefix("#include ./")
+        assert (f"{folder}/{target.rsplit('/', 1)[0]}", target.rsplit("/", 1)[1]) in shipped
 
 
 def test_qt_license_texts_are_bundled() -> None:
@@ -85,6 +95,78 @@ def test_pillow_carries_no_gpl_or_lgpl_codec() -> None:
     assert _avif.decoder_codec_available("dav1d") is True
     for codec in ("rav1e", "svt"):
         assert _avif.encoder_codec_available(codec) is False, codec  # not in the notices
+
+
+def test_pdfiums_texts_ship_as_the_wheel_lays_them_out() -> None:
+    """One text per library compiled into pdfium.dll, in the wheel's own folders, so a text that
+    includes a shared one still finds it. The folders for other builds are left out."""
+    pdfium = {
+        f"{folder.split('/', 1)[1]}/{src.name}"
+        for src, folder in license_files()
+        if folder.startswith("pypdfium2-") and "/" in folder
+    }
+    for name in (
+        "LICENSES/BSD-3-Clause.txt",
+        "LICENSES/Apache-2.0.txt",
+        "BUILD_LICENSES/pdfium.txt",
+        "BUILD_LICENSES/freetype.txt",
+        "BUILD_LICENSES/icu.txt",
+        "BUILD_LICENSES/libjpeg_turbo.ijg",  # not a .txt, and no "license" in its name
+        "BUILD_LICENSES/SHARED/Apache-2.0.txt",
+        "BUILD_LICENSES/all_except_musl/llvm-libc.txt",
+        "BUILD_LICENSES/pbin_and_sbuild/libyuv.txt",
+    ):
+        assert name in pdfium, name
+    assert len(pdfium) >= 25
+    for folder in WHOLE_TREES["pypdfium2"]:
+        assert not any(f"/{folder}/" in name for name in pdfium), folder
+    assert not any("v8" in name.lower() for name in pdfium)
+
+
+def test_the_pdfium_build_has_no_javascript_engine() -> None:
+    """A6's question for PDFium, answered by the wheel's own build record: no V8, no XFA. A
+    script in a PDF then has nothing to run it. An upgrade that changes this must fail here."""
+    import json
+
+    import pypdfium2_raw
+
+    record = json.loads(
+        (Path(pypdfium2_raw.__file__).parent / "version.json").read_text(encoding="utf-8")
+    )
+    assert record["flags"] == []
+    dll = Path(pypdfium2_raw.__file__).parent / "pdfium.dll"
+    assert dll.is_file()
+    assert dll.stat().st_size < 12 * 1024 * 1024  # a V8 build is several times this
+    assert b"v8::" not in dll.read_bytes()
+
+
+def test_nothing_forbidden_can_reach_the_build() -> None:
+    """The spec excludes every forbidden package and proves it after the analysis; the release
+    workflow refuses to build with one installed. Only pillow-heif may be here (the heic extra,
+    for the tests)."""
+    for name in ("pillow_heif", "pymupdf", "fitz", "pdf2docx", "pypandoc", "img2pdf", "fpdf"):
+        assert name in FORBIDDEN_PACKAGES, name
+    assert {line.split(":")[0] for line in forbidden_present()} <= {"pillow_heif"}
+    spec = (PACKAGING / "morphwheel.spec").read_text(encoding="utf-8")
+    assert "*FORBIDDEN_PACKAGES," in spec.split("EXCLUDES = [")[1].split("]")[0]
+    assert "& set(FORBIDDEN_PACKAGES)" in spec
+    for name in ("cryptography", "Crypto"):  # pypdf would use either if it found one
+        assert f'"{name}",' in spec.split("EXCLUDES = [")[1].split("]")[0], name
+    assert "the GUI analysis pulled in a PDF library (R5)" in spec
+
+
+def test_every_bundled_plugin_is_in_the_build() -> None:
+    """Its manifest as a data file for the GUI, its converter imported by the worker's entry."""
+    from morphwheel.plugins.discovery import BUILTIN_IDS
+    from morphwheel.plugins.manifest import bundled_manifest
+
+    spec = (PACKAGING / "morphwheel.spec").read_text(encoding="utf-8")
+    entry = (PACKAGING / "worker_entry.py").read_text(encoding="utf-8")
+    listed = spec.split("BUNDLED_PLUGINS = (")[1].split(")")[0]
+    assert {name.strip(' "') for name in listed.split(",") if name.strip()} == BUILTIN_IDS
+    for plugin_id in BUILTIN_IDS:
+        module = bundled_manifest(plugin_id).plugin.entry.partition(":")[0]
+        assert f"import {module}\n" in entry, module
 
 
 def test_the_datas_land_under_licenses() -> None:

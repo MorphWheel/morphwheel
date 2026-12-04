@@ -73,9 +73,11 @@ traceback in the log; an `OSError` while writing is reported as a write failure 
 and running out of memory as a plugin error. An empty output file counts as a plugin error.
 Raising never harms the source: Morphwheel discards the temporary file.
 
-**What a plugin may import:** the standard library, what Morphwheel bundles (Pillow 13, and
-`platformdirs`), and pure Python inside its own folder. There is no `pip`: the worker's import
-path is the app's own environment plus your folder, appended last.
+**What a plugin may import:** the standard library, what Morphwheel bundles for plugins
+(Pillow 13, and `platformdirs`), and pure Python inside its own folder. There is no `pip`: the
+worker's import path is the app's own environment plus your folder, appended last. The PDF
+libraries the app ships for its own PDF tools (`pypdf`, `pypdfium2`) are not part of that
+promise: their versions change with the app, so don't build on them.
 
 **Where it runs.** In a worker process without Qt, never in the app itself. Morphwheel reads
 `plugin.toml` only; your module is imported the first time a file is dropped on one of your
@@ -176,8 +178,8 @@ under *your* folder and under your entry's top-level name:
 
 - **Name the module after the plugin id** (`sample_plugin.py` for `sample_plugin`; an id's dots and
   hyphens become underscores, since a module name is an identifier). That is advice: any name is
-  allowed except `morphwheel`, `PIL`, `pillow_heif` and Python's standard-library names, which the
-  manifest refuses up front.
+  allowed except `morphwheel`, `PIL`, `pillow_heif`, `pypdf`, `pypdfium2`, `pypdfium2_raw` and
+  Python's standard-library names, which the manifest refuses up front.
 - **Helpers go inside a package**, imported relatively: `sample_plugin/__init__.py` and
   `sample_plugin/helpers.py` with `from .helpers import …`. A sibling `helpers.py` beside the entry
   module is refused, because another plugin could pick it up first.

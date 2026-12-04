@@ -47,7 +47,7 @@ from morphwheel.plugins.api import (
 QUALITY: Mapping[str, int] = {"jpeg": 90, "webp": 85, "avif": 70}
 # The lossy outputs: Pillow's format name and how the pixels are prepared (JPEG has no alpha).
 LOSSY: Mapping[str, tuple[str, Callable[[Image.Image], Image.Image]]] = {
-    "jpeg": ("JPEG", lambda im: _flatten(im)),
+    "jpeg": ("JPEG", lambda im: flatten(im)),
     "webp": ("WEBP", lambda im: _rgb_or_rgba(im)),
     "avif": ("AVIF", lambda im: _rgb_or_rgba(im)),
 }
@@ -67,8 +67,8 @@ _heif_registered = False
 class PillowConverter:
     def convert(self, ctx: ConversionContext) -> None:
         target = ctx.target_id
-        with _open(ctx.input_path) as im:
-            if getattr(im, "is_animated", False) or getattr(im, "n_frames", 1) > 1:
+        with open_image(ctx.input_path) as im:
+            if is_animated(im):
                 raise UnsupportedAnimatedError("Animated images aren't supported")
             source_format = im.format or ""
             try:
@@ -99,7 +99,7 @@ class PillowConverter:
             _save(_rgb_or_rgba(image), ctx.output_path, "ICO", **ico_kwargs)
         elif target == "pdf":
             resolution = float(dpi[0]) if isinstance(dpi, tuple) and dpi[0] else 72.0
-            _save(_flatten(image), ctx.output_path, "PDF", resolution=resolution)
+            _save(flatten(image), ctx.output_path, "PDF", resolution=resolution)
         elif target == "compress":
             _compress(ctx, image, source_format, kwargs)
         else:
@@ -108,7 +108,16 @@ class PillowConverter:
 
 
 # --------------------------------------------------------------------------- opening
-def _open(path: Path) -> Image.Image:
+def is_animated(im: Image.Image) -> bool:
+    if im.format == "MPO":
+        # A JPEG with more images after it (a phone's HDR gain map, a camera's preview):
+        # one photo, not an animation. Its first image is the photo.
+        return False
+    return bool(getattr(im, "is_animated", False)) or getattr(im, "n_frames", 1) > 1
+
+
+def open_image(path: Path) -> Image.Image:
+    """Open an image by the rules above. Shared with the PDF tools (``builtin.pdf_tools``)."""
     if path.suffix.lower() in _HEIF_EXTENSIONS:
         _ensure_heif()  # a mislabeled HEIC is caught below, after Pillow has refused it
     try:
@@ -150,12 +159,13 @@ def _ensure_heif() -> None:
 
 
 # --------------------------------------------------------------------------- modes
-def _flatten(im: Image.Image) -> Image.Image:
+def flatten(im: Image.Image) -> Image.Image:
     """RGB on a white background (phase-2 §3.3): for JPG and PDF."""
-    im = _eight_bit(im)
-    if im.mode == "RGB":
+    im = eight_bit(im)
+    keyed = "transparency" in im.info  # a PNG that names one color (or index) as see-through
+    if im.mode == "RGB" and not keyed:
         return im
-    if im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info):
+    if im.mode in ("RGBA", "LA", "PA") or (keyed and im.mode in ("1", "L", "P", "RGB")):
         rgba = im.convert("RGBA")
         background = Image.new("RGB", rgba.size, (255, 255, 255))
         background.paste(rgba, mask=rgba.getchannel("A"))
@@ -163,7 +173,7 @@ def _flatten(im: Image.Image) -> Image.Image:
     return im.convert("RGB")
 
 
-def _eight_bit(im: Image.Image) -> Image.Image:
+def eight_bit(im: Image.Image) -> Image.Image:
     """A deep single-band image as 8-bit grey, scaled by its range rather than clipped.
 
     16-bit data maps 65535 to 255. A float image is 0..1 by convention; anything wider (or a
@@ -189,7 +199,7 @@ def _eight_bit(im: Image.Image) -> Image.Image:
 
 
 def _rgb_or_rgba(im: Image.Image) -> Image.Image:
-    im = _eight_bit(im)
+    im = eight_bit(im)
     if im.mode in ("RGB", "RGBA"):
         return im
     has_alpha = im.mode in ("LA", "PA") or (im.mode == "P" and "transparency" in im.info)
@@ -200,7 +210,7 @@ def _png_mode(im: Image.Image) -> Image.Image:
     if im.mode == "I":  # Pillow's PNG writer clips 32-bit integers at 65535
         extrema = im.getextrema()
         if isinstance(extrema[1], (int, float)) and not (extrema[0] >= 0 and extrema[1] <= 65535):
-            return _eight_bit(im)
+            return eight_bit(im)
     return im if im.mode in PNG_MODES else _rgb_or_rgba(im)
 
 

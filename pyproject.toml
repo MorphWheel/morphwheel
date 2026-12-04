@@ -24,6 +24,8 @@ classifiers = [
 dependencies = [
     "PySide6-Essentials==6.12.0",
     "Pillow==13.0.0",
+    "pypdf==7.2.0",  # BSD-3-Clause, pure Python: Combine and merge (RD-63)
+    "pypdfium2==5.15.2",  # PDFium inside (BSD-style, no JavaScript engine): PDF pages to images
     "platformdirs==4.13.4",
     "tomli-w==1.2.0",
 ]
@@ -86,6 +88,10 @@ mypy_path = "src"
 packages = ["morphwheel"]
 strict = true
 warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = ["pypdfium2", "pypdfium2.*"]  # ships no type information
+ignore_missing_imports = true
 
 # --------------------------------------------------------------------------- tests
 [tool.pytest.ini_options]

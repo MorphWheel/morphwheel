@@ -67,6 +67,12 @@
 #if DirExists(DistDir + "\_internal\pillow_heif") || FileExists(DistDir + "\_internal\libheif.dll")
   #error pillow-heif is GPLv2 and is never bundled (A6): the dist carries it
 #endif
+#if DirExists(DistDir + "\_internal\pymupdf") || DirExists(DistDir + "\_internal\fitz")
+  #error PyMuPDF is AGPL and is never bundled (DC-4): the dist carries it
+#endif
+#if !FileExists(DistDir + "\_internal\pypdfium2_raw\pdfium.dll")
+  #error The dist has no pdfium.dll: the PDF tools can't render (RD-69)
+#endif
 
 #define AppVersion GetStringFileInfo(AppExe, "ProductVersion")
 #define FileVersion GetVersionNumbersString(AppExe)

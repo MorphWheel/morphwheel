@@ -974,6 +974,38 @@ def test_worker_check_reports_qt_free_workers(
     assert sys.executable.lower() in out.lower()  # from source: python itself runs the workers
     assert "wheel icons: OK" in out
     assert "window icons: OK" in out
+    assert "pdf tools: OK" in out  # a Combine and a render, in those workers (S17)
+
+
+@pytest.mark.integration
+def test_worker_check_fails_when_the_pdf_tools_do_not_work(
+    app: Application, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A build without pdfium.dll: the workers start, and the first conversion says so."""
+    from morphwheel.app import selfcheck
+
+    monkeypatch.setattr(selfcheck, "check_pdf_tools", lambda pool: "pages: plugin_error (boom)")
+    assert app.worker_check() == EXIT_FAILED
+    out = capsys.readouterr().out
+    assert "pdf tools: FAILED (pages: plugin_error (boom))" in out
+    assert out.strip().endswith("worker check: FAILED (pdf tools)")
+
+
+@pytest.mark.integration
+def test_the_pdf_tools_check_names_what_failed(tmp_path: Path) -> None:
+    """Workers that were not given the PDF tools: the check reports it instead of passing."""
+    from morphwheel.app import selfcheck
+    from morphwheel.engine.worker_pool import WorkerPool
+
+    pool = WorkerPool(size=1, plugins=[])
+    pool.start()
+    try:
+        pool.wait_ready()
+        problem = selfcheck.check_pdf_tools(pool)
+    finally:
+        pool.shutdown()
+    assert problem is not None
+    assert problem.startswith("combine: plugin_error")
 
 
 @pytest.mark.integration

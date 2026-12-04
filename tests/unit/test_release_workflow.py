@@ -131,7 +131,10 @@ def test_the_build_chain_is_in_the_specs_order(steps: dict[str, list[dict[str, A
     assert (
         _step(build, "Install the dev extra")["run"] == 'python -m pip install -e ".[dev]"'
     )  # never [heic] (A6)
-    assert "pillow_heif" in _step(build, "No pillow-heif")["run"]
+    assert (
+        _step(build, "No pillow-heif")["run"]
+        == "python packaging/pyinstaller/bundle_licenses.py --check-forbidden"
+    )  # the list is FORBIDDEN_PACKAGES (test_packaging)
     assert _step(build, "Translations")["run"] == "python tools/translations.py release"
     assert "--max-mb 45" in _step(build, "Installer name and size")["run"]  # T6
     assert "check-tag $env:TAG" in _step(build, "Version")["run"]
