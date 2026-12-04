@@ -74,3 +74,26 @@ def test_a_0_1_context_is_still_a_context_shape_for_converters() -> None:
     members = {n for n in vars(ConversionContext) if not n.startswith("_")}
     assert {"input_path", "output_path", "target_id", "options", "progress"} <= members
     assert {"input_paths", "next_output"} <= members
+
+
+def test_each_api_error_reaches_its_own_code() -> None:
+    """The worker turns an API error into the code the toast reads. A new error that fell through
+    to ``PLUGIN_ERROR`` would show "the converter reported an error" instead of what to do."""
+    from morphwheel.core.errors import ErrorCode
+    from morphwheel.engine.worker_main import _error_code
+
+    expected = {
+        api.UnreadableInputError: ErrorCode.UNREADABLE,
+        api.UnsupportedAnimatedError: ErrorCode.UNSUPPORTED_ANIMATED,
+        api.EngineMissingError: ErrorCode.ENGINE_MISSING,
+        api.PasswordProtectedError: ErrorCode.PASSWORD_PROTECTED,
+        api.TooManyPagesError: ErrorCode.TOO_MANY_PAGES,
+        api.ActiveContentError: ErrorCode.ACTIVE_CONTENT,
+        api.ApplicationInUseError: ErrorCode.APP_IN_USE,
+        api.ApplicationUnavailableError: ErrorCode.APP_UNAVAILABLE,
+        api.ConversionError: ErrorCode.PLUGIN_ERROR,
+    }
+    subclasses = {c for c in vars(api).values() if isinstance(c, type) and issubclass(c, Exception)}
+    assert subclasses == set(expected), "every public error is mapped here"
+    for cls, code in expected.items():
+        assert _error_code(cls("why")) == (code, "why")

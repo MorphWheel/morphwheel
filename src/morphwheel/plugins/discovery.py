@@ -37,6 +37,7 @@ from morphwheel.plugins.manifest import (
     BUILTIN_DIR,
     BUILTIN_PLUGIN_ID,
     MANIFEST_NAME,
+    OFFICE_PLUGIN_ID,
     PDF_TOOLS_PLUGIN_ID,
     Manifest,
     ManifestError,
@@ -46,7 +47,7 @@ from morphwheel.plugins.manifest import (
 log = logging.getLogger("morphwheel.plugins.discovery")
 
 # What the bundled directory holds.
-BUILTIN_IDS: frozenset[str] = frozenset({BUILTIN_PLUGIN_ID, PDF_TOOLS_PLUGIN_ID})
+BUILTIN_IDS: frozenset[str] = frozenset({BUILTIN_PLUGIN_ID, PDF_TOOLS_PLUGIN_ID, OFFICE_PLUGIN_ID})
 
 
 class BrokenKind(StrEnum):

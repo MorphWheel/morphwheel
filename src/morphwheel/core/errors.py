@@ -16,6 +16,9 @@ class ErrorCode(StrEnum):
     ENGINE_MISSING = "engine_missing"  # e.g. HEIC support is not installed (A6)
     PASSWORD_PROTECTED = "password_protected"  # the file opens only with a password (S16)
     TOO_MANY_PAGES = "too_many_pages"  # a document longer than a converter takes (RD-70)
+    ACTIVE_CONTENT = "active_content"  # macros, controls or an embedded web page: refused
+    APP_IN_USE = "app_in_use"  # the application a target drives is open for the user (S19)
+    APP_UNAVAILABLE = "app_unavailable"  # the application a target drives couldn't be started
     NOT_SMALLER = "not_smaller"  # Compress produced nothing smaller, so the output was discarded
     WRITE_FAILED = "write_failed"
     NO_SPACE = "no_space"
@@ -38,6 +41,9 @@ SEVERITY: Mapping[ErrorCode, Severity] = MappingProxyType(
         ErrorCode.ENGINE_MISSING: Severity.ERROR,
         ErrorCode.PASSWORD_PROTECTED: Severity.ERROR,
         ErrorCode.TOO_MANY_PAGES: Severity.ERROR,
+        ErrorCode.ACTIVE_CONTENT: Severity.ERROR,
+        ErrorCode.APP_IN_USE: Severity.ERROR,
+        ErrorCode.APP_UNAVAILABLE: Severity.ERROR,
         ErrorCode.NOT_SMALLER: Severity.INFO,
         ErrorCode.WRITE_FAILED: Severity.ERROR,
         ErrorCode.NO_SPACE: Severity.ERROR,

@@ -19,6 +19,8 @@ from __future__ import annotations
 import multiprocessing
 import sys
 
+import morphwheel.builtin.office.converter
+import morphwheel.builtin.office.session
 import morphwheel.builtin.pdf_tools.converter
 import morphwheel.builtin.pillow_images.converter
 import morphwheel.engine.worker_main  # noqa: F401  the pickled Process target lives here

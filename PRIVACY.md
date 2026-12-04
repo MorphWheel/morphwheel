@@ -1,7 +1,7 @@
 # Privacy
 
 Morphwheel runs on your computer and keeps your files there. This page says what it stores, what it
-reads, and the two network requests it can make. Everything here describes the code as released;
+reads, and the two network requests it can make, and how Word, Excel and PowerPoint files are handled. Everything here describes the code as released;
 the paths are the app's own (`src/morphwheel/settings/paths.py`).
 
 ## No telemetry, no accounts
@@ -38,6 +38,36 @@ If you accept, it downloads one file, the pinned `pillow-heif` wheel, from PyPI'
 unpacks it into `%LOCALAPPDATA%\Morphwheel\engines\heic\`. The request carries no identifier beyond what
 any download does. Nothing is uploaded. *Remove* in the same place deletes the engine.
 
+## Word, Excel and PowerPoint files
+
+A `.docx`, `.xlsx` or `.pptx` dropped on **PDF** is laid out by your own Microsoft Office, if it
+is installed; Morphwheel ships no document engine. Office runs hidden, in the background, and is
+closed when the PDF is made (unless you opened a document of your own in it meanwhile: then it is
+left open for you, with its usual settings back). What happens to your file:
+
+- **Office never opens your file.** Morphwheel copies it into a private folder,
+  `%LOCALAPPDATA%\Morphwheel\office\`, and Office opens that copy, read-only. The folder is
+  deleted when the conversion ends (or at the next one, if Morphwheel was stopped mid-way). Your
+  file, and the mark Windows puts on files from the internet, are left as they are.
+- **The copy is cleaned of what reaches out.** A document can name things Office would fetch on
+  opening: a picture linked to a web address, a template on a server, a linked workbook. In the
+  copy, every such reference points nowhere, so Office makes no request for it. Hyperlinks are
+  kept, and stay links in the PDF; Office doesn't follow them.
+- **Macros never run.** Office's macro switch is set to *disabled* and read back before anything
+  opens, and a file with macros or controls inside (a `.docm` renamed to `.docx`, say) is refused
+  before Office starts. So is a document with a web page or another document embedded to be
+  imported (an *altChunk*): Word would load that page's pictures from the internet. A password-protected file is refused too: Morphwheel never asks for a
+  password.
+- **What isn't cleaned.** Office itself may contact Microsoft as it always does (licensing,
+  updates), under your Office's own privacy settings; Morphwheel doesn't change them. `.rtf`,
+  `.csv` and the old `.doc`, `.xls` and `.ppt` files are not converted at all, because they can't
+  be cleaned this way.
+
+PowerPoint is one program shared by every window, so while your own PowerPoint is open,
+Morphwheel doesn't convert presentations and asks you to close it. Word options Morphwheel turns
+off for the conversion (updating links when a document opens or prints) are turned back on before
+Office closes. Nothing is sent anywhere by Morphwheel.
+
 ## What is stored, and where
 
 | What | Where | Notes |
@@ -46,6 +76,7 @@ any download does. Nothing is uploaded. *Remove* in the same place deletes the e
 | Plugins | `%APPDATA%\Morphwheel\plugins\` | folders you put there |
 | Logs | `%LOCALAPPDATA%\Morphwheel\logs\` | rotating text files; see below |
 | Engines | `%LOCALAPPDATA%\Morphwheel\engines\` | the opt-in HEIC download |
+| Office work folders | `%LOCALAPPDATA%\Morphwheel\office\` | the private copy and its PDF during a conversion, deleted after it |
 | Updates | `%LOCALAPPDATA%\Morphwheel\updates\` | the last downloaded installer, replaced by the next |
 | Converted files | beside the source file | or in `Downloads\Morphwheel` when the source folder is not writable |
 | Start with Windows | the registry value `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Morphwheel` | written only when the option is on; removed when it is off or at uninstall |

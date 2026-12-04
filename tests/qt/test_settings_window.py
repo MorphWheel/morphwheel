@@ -242,6 +242,19 @@ def test_the_heic_row_asks_and_shows_the_state(window: SettingsWindow) -> None:
     assert asked == ["install", "remove"]
 
 
+def test_the_office_row_says_what_was_found(window: SettingsWindow) -> None:
+    """S19: read only; the app found the applications at start-up."""
+    from morphwheel.core.catalog import Engine
+
+    assert window.office_status.text() == "Not found"
+    window.set_office(frozenset(Engine))
+    assert window.office_status.text() == "Found"
+    window.set_office(frozenset({Engine.POWERPOINT, Engine.WORD}))
+    assert window.office_status.text() == "Found: Word, PowerPoint"
+    window.set_office(frozenset())
+    assert window.office_status.text() == "Not found"
+
+
 def test_esc_hides_and_the_one_window_comes_back(window: SettingsWindow) -> None:
     window.select_page("conversion")
     window.longest_side.setFocus()  # the key goes to the control first

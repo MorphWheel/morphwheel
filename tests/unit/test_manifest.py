@@ -146,6 +146,28 @@ def test_missing_targets_and_duplicate_ids() -> None:
         parse(GOOD + GOOD[GOOD.index("[[targets]]") :])
 
 
+def test_a_bundled_manifest_may_repeat_an_id_for_the_catalog_to_merge() -> None:
+    """S19: one "pdf" per Office application, each with what it needs. Only where the slots are
+    honored too; the catalog still refuses two that overlap or disagree."""
+    office = GOOD_02.replace('id = "tiff"', 'id = "pdf"')
+    office = office.replace('output = "tiff"', 'output = "pdf"')
+    word = office.replace('accepts = ["heic", "jpeg"]', 'accepts = ["docx"]\nrequires = "word"')
+    excel = (
+        word[word.index("[[targets]]") :]
+        .replace('["docx"]', '["xlsx"]')
+        .replace('"word"', '"excel"')
+    )
+    m = parse(word + excel, builtin=True)
+    assert [(t.id, t.requires) for t in m.targets] == [("pdf", Engine.WORD), ("pdf", Engine.EXCEL)]
+    catalog = Catalog.of(m.targets)
+    assert catalog.route("pdf", FormatId.XLSX) is m.targets[1]
+    with pytest.raises(ManifestError, match="unique"):
+        parse(word + excel)  # the same text from a plugin folder
+    overlapping = parse(word + excel.replace('["xlsx"]', '["docx"]'), builtin=True)
+    with pytest.raises(ValueError, match="same format"):
+        Catalog.of(overlapping.targets)
+
+
 GOOD_02 = GOOD.replace('api = "0.1"', 'api = "0.2"')
 
 

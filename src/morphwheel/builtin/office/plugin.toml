@@ -1,0 +1,37 @@
+# The builtin Office converter (RD-63, RD-71). Read by the GUI with tomllib; the converter module
+# is imported in worker processes only. The three targets share the id "pdf" with the PDF tools'
+# one-image PDF: the catalog makes them one action on the south-west slot, and routes each file to
+# the target that takes its format. Each needs its own application (Settings shows which were
+# found); without it, its slot is drawn disabled with "Needs Microsoft Office".
+# .rtf and .csv are left out (RD-71): Office can reach the network from them.
+
+[plugin]
+id = "office"
+name = "Microsoft Office documents"
+version = "0.1.0"
+api = "0.2"
+entry = "morphwheel.builtin.office.converter:OfficeConverter"
+
+[[targets]]
+id = "pdf"
+label = "PDF"
+output = "pdf"
+accepts = ["docx"]
+requires = "word"
+slot = "sw"
+
+[[targets]]
+id = "pdf"
+label = "PDF"
+output = "pdf"
+accepts = ["xlsx"]
+requires = "excel"
+slot = "sw"
+
+[[targets]]
+id = "pdf"
+label = "PDF"
+output = "pdf"
+accepts = ["pptx"]
+requires = "powerpoint"
+slot = "sw"

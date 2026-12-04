@@ -36,6 +36,7 @@ RUNTIME_DISTRIBUTIONS = (
     "tomli_w",
     "pypdf",
     "pypdfium2",
+    "comtypes",
 )
 # Distributions whose whole ``licenses`` tree ships, less the folders that are for other builds.
 WHOLE_TREES = {"pypdfium2": frozenset({"android", "cibw_musl", "pbin_musl", "v8_xfa"})}

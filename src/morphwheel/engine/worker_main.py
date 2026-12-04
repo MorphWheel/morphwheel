@@ -57,6 +57,9 @@ from morphwheel.engine.engines import heic_dir
 from morphwheel.engine.integrity import Fingerprint, fingerprint, unchanged
 from morphwheel.logs import elapsed_ms
 from morphwheel.plugins.api import (
+    ActiveContentError,
+    ApplicationInUseError,
+    ApplicationUnavailableError,
     ConversionError,
     EngineMissingError,
     PasswordProtectedError,
@@ -298,6 +301,12 @@ def _error_code(e: BaseException) -> tuple[ErrorCode, str]:
         return ErrorCode.PASSWORD_PROTECTED, str(e)
     if isinstance(e, TooManyPagesError):
         return ErrorCode.TOO_MANY_PAGES, str(e)
+    if isinstance(e, ActiveContentError):
+        return ErrorCode.ACTIVE_CONTENT, str(e)
+    if isinstance(e, ApplicationInUseError):
+        return ErrorCode.APP_IN_USE, str(e)
+    if isinstance(e, ApplicationUnavailableError):
+        return ErrorCode.APP_UNAVAILABLE, str(e)
     if isinstance(e, ConversionError | PluginLoadError):
         return ErrorCode.PLUGIN_ERROR, str(e)
     if isinstance(e, file_ops.EmptyOutputError):

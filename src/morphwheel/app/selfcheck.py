@@ -1,4 +1,5 @@
-"""The build's smoke test for the bundled PDF tools (``--worker-check``, S17).
+"""The build's smoke test for the bundled PDF tools (S17) and Office converter (S19):
+``--worker-check``.
 
 A converter that works from source can still fail frozen: ``pdfium.dll`` not collected, a module
 PyInstaller didn't see. So the check runs both PDF tools once in the real workers, on two files
@@ -8,6 +9,10 @@ the first thing that goes wrong.
 The inputs are written with the standard library alone (a PNG and a one-page PDF, by hand): the
 GUI process never imports a converter or its libraries (R5). Everything happens in a temporary
 folder of its own, which is removed afterwards.
+
+The Office check converts a small Word document. Where Office is installed that is a real
+conversion; where it isn't (the release runner), "Office couldn't be started" is the expected
+answer, and it still proves the worker reached comtypes: a build without it fails otherwise.
 """
 
 from __future__ import annotations
@@ -15,14 +20,16 @@ from __future__ import annotations
 import struct
 import tempfile
 import threading
+import zipfile
 import zlib
 from pathlib import Path
 
+from morphwheel.core.errors import ErrorCode
 from morphwheel.core.formats import FormatId
 from morphwheel.core.jobs import Task, TaskResult, TaskStatus
 from morphwheel.engine.worker_main import PreviewResult
 from morphwheel.engine.worker_pool import WorkerPool
-from morphwheel.plugins.manifest import PDF_TOOLS_PLUGIN_ID, bundled_manifest
+from morphwheel.plugins.manifest import OFFICE_PLUGIN_ID, PDF_TOOLS_PLUGIN_ID, bundled_manifest
 
 CHECK_TIMEOUT_S = 60.0
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -69,6 +76,58 @@ def write_pdf(path: Path) -> Path:
     data += b"startxref\n%d\n%%%%EOF\n" % xref
     path.write_bytes(bytes(data))
     return path
+
+
+_DOCX_PARTS = {
+    "[Content_Types].xml": (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" '
+        'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-'
+        'officedocument.wordprocessingml.document.main+xml"/></Types>'
+    ),
+    "_rels/.rels": (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/'
+        'relationships/officeDocument" Target="word/document.xml"/></Relationships>'
+    ),
+    "word/document.xml": (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        "<w:body><w:p><w:r><w:t>Morphwheel</w:t></w:r></w:p></w:body></w:document>"
+    ),
+}
+
+
+def write_docx(path: Path) -> Path:
+    """The smallest Word document Word opens."""
+    with zipfile.ZipFile(path, "x", zipfile.ZIP_DEFLATED) as archive:
+        for name, text in _DOCX_PARTS.items():
+            archive.writestr(name, text)
+    return path
+
+
+def check_office(pool: WorkerPool, timeout_s: float = CHECK_TIMEOUT_S) -> tuple[str | None, str]:
+    """Convert a Word document. ``(None, what happened)`` when the worker did its part: the PDF
+    made, or Office not found here; otherwise ``(what failed, "")``."""
+    (target,) = (
+        t for t in bundled_manifest(OFFICE_PLUGIN_ID).targets if FormatId.DOCX in t.accepts
+    )
+    with tempfile.TemporaryDirectory(prefix="morphwheel-check-", ignore_cleanup_errors=True) as tmp:
+        folder = Path(tmp)
+        document = write_docx(folder / "document.docx")
+        task = Task("worker-check", 3, document, target, folder, source_format=FormatId.DOCX)
+        result = _run(pool, task, timeout_s)
+        if result is None:
+            return "office: no answer from the worker", ""
+        if result.status is TaskStatus.OK and result.output is not None:
+            return None, "converted"
+        if result.error is ErrorCode.APP_UNAVAILABLE:
+            return None, "no Microsoft Office here"
+        return f"office: {_why(result)}", ""
 
 
 def check_pdf_tools(pool: WorkerPool, timeout_s: float = CHECK_TIMEOUT_S) -> str | None:

@@ -20,9 +20,8 @@ from morphwheel.core.catalog import (
 )
 from morphwheel.core.formats import FileInfo, FormatId
 from morphwheel.plugins.api import API_VERSION
-from morphwheel.plugins.discovery import BUILTIN_IDS, BrokenKind, discover
+from morphwheel.plugins.discovery import BrokenKind, discover
 from morphwheel.plugins.manifest import (
-    BUILTIN_PLUGIN_ID,
     MANIFEST_NAME,
     PDF_TOOLS_PLUGIN_ID,
     ManifestError,
@@ -90,17 +89,14 @@ def test_a_third_party_plugin_cannot_be_named_like_a_bundled_library(module: str
 
 
 # --------------------------------------------------------------------------- bundled
-def test_both_bundled_plugins_are_offered(tmp_path: Path) -> None:
-    assert frozenset({BUILTIN_PLUGIN_ID, PDF_TOOLS_PLUGIN_ID}) == BUILTIN_IDS
+def test_the_pdf_tools_are_offered_with_the_other_bundled_plugins(tmp_path: Path) -> None:
+    """All three bundled plugins: ``test_office_manifest`` holds the list."""
     offered = discover(tmp_path / "plugins")
-    assert [m.plugin.id for m in offered.plugins] == ["pillow_images", "pdf_tools"]
+    assert PDF_TOOLS_PLUGIN_ID in [m.plugin.id for m in offered.plugins]
     assert all(m.is_builtin for m in offered.plugins)
     registry = build_registry(offered, PluginPrefs())
-    assert {t.provider for t in registry.targets} == {"pdf_tools", "pillow_images"}
-    assert {s.plugin_id: s.directory for s in registry.specs} == {
-        "pdf_tools": None,
-        "pillow_images": None,
-    }
+    assert "pdf_tools" in {t.provider for t in registry.targets}
+    assert {s.plugin_id: s.directory for s in registry.specs}["pdf_tools"] is None
     Catalog.of(registry.targets)  # no slot is claimed twice
 
 
@@ -115,7 +111,7 @@ def test_a_bundled_id_is_taken(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     d = discover(tmp_path / "plugins")
-    assert [m.plugin.id for m in d.plugins] == ["pillow_images", "pdf_tools"]
+    assert [m.plugin.id for m in d.plugins] == ["pillow_images", "office", "pdf_tools"]
     (broken,) = d.broken
     assert (broken.kind, broken.plugin_id) == (BrokenKind.ID_TAKEN, "pdf_tools")
 
@@ -134,7 +130,9 @@ def test_a_bundle_without_the_pdf_tools_is_a_packaging_bug(tmp_path: Path) -> No
     (builtin / MANIFEST_NAME).write_text(
         (IMAGES.directory / MANIFEST_NAME).read_text(encoding="utf-8"), encoding="utf-8"
     )
-    with pytest.raises(ManifestError, match="expected \\['pdf_tools', 'pillow_images'\\]"):
+    with pytest.raises(
+        ManifestError, match="expected \\['office', 'pdf_tools', 'pillow_images'\\]"
+    ):
         discover(tmp_path / "plugins", builtin_dir=tmp_path / "builtin")
 
 

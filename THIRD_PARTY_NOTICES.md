@@ -21,6 +21,7 @@ build ships.
 | tomli-w | 1.2.0 | MIT | `licenses\tomli-w-1.2.0\LICENSE` |
 | pypdf | 7.2.0 | BSD-3-Clause | `licenses\pypdf-7.2.0\LICENSE` |
 | pypdfium2 | 5.15.2 | BSD-3-Clause or Apache-2.0 (the bindings); its reference pages CC-BY-4.0 | `licenses\pypdfium2-5.15.2\LICENSES\`, and the texts of PDFium and the libraries compiled into it in `licenses\pypdfium2-5.15.2\BUILD_LICENSES\` (the section *Inside pypdfium2*) |
+| comtypes | 1.5.0 | MIT | `licenses\comtypes-1.5.0\LICENSE.txt` |
 | Fluent UI System Icons (four icons on the wheel: Arrow Minimize, Document PDF, More Horizontal, Dismiss; five in the Settings window: Settings, Image Arrow Counterclockwise, Puzzle Piece, Info, Arrow Sync; 20 px regular) | commit a3de632 of microsoft/fluentui-system-icons | MIT | `licenses\fluentui-system-icons\LICENSE.txt` |
 
 ### Inside Python's Windows build

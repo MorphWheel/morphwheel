@@ -104,7 +104,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from morphwheel.core.catalog import MORE_ARC_MAX
+from morphwheel.core.catalog import MORE_ARC_MAX, Engine
 from morphwheel.core.formats import FormatId
 from morphwheel.i18n import QT_TRANSLATE_NOOP, translate
 from morphwheel.plugins.discovery import BrokenKind, BrokenPlugin
@@ -743,9 +743,20 @@ class SettingsWindow(QWidget):
                 heic,
             )
         )
+        self.office_status = _secondary("")
+        formats.add_row(
+            _SettingRow(
+                translate("Settings", "Word, Excel and PowerPoint"),
+                translate(
+                    "Settings", "Saved as PDF by your own Microsoft Office, if it's installed."
+                ),
+                self.office_status,
+            )
+        )
         column.addWidget(formats)
         column.addStretch(1)
         self.set_heic_state("missing")
+        self.set_office(frozenset())
         return page
 
     def _build_plugins(self) -> QWidget:
@@ -1070,6 +1081,23 @@ class SettingsWindow(QWidget):
     @property
     def heic_state(self) -> HeicState:
         return self._heic_state
+
+    # ----------------------------------------------------------------- Microsoft Office (S19)
+    def set_office(self, found: frozenset[Engine]) -> None:
+        """Which Office applications the app found at start-up (read only: nothing to change)."""
+        names = {
+            Engine.WORD: translate("Settings", "Word"),
+            Engine.EXCEL: translate("Settings", "Excel"),
+            Engine.POWERPOINT: translate("Settings", "PowerPoint"),
+        }
+        listed = [names[e] for e in (Engine.WORD, Engine.EXCEL, Engine.POWERPOINT) if e in found]
+        if not listed:
+            text = translate("Settings", "Not found")
+        elif len(listed) == len(names):
+            text = translate("Settings", "Found")
+        else:
+            text = translate("Settings", "Found: %1").replace("%1", ", ".join(listed))
+        self.office_status.setText(text)
 
     # ----------------------------------------------------------------- the plugins (S6)
     def set_plugins(self, registry: Registry, folder_error: str | None = None) -> None:

@@ -19,9 +19,10 @@ Rules:
 - **Formats are ``FormatId`` values** (``"jpeg"``, ``"heic"``…), the same vocabulary as the core.
   ``output`` names the output format of a ``convert`` or ``combine`` target; a ``compress``
   target has none. A ``combine`` target may accept its own output format (PDFs into one PDF).
-- **One id, two bundled plugins.** Inside a manifest target ids are unique. Two *builtin*
-  manifests may both declare an id (``"pdf"`` from images and from documents): ``core.catalog``
-  merges them into one action and refuses them if they disagree.
+- **One id, several targets, for bundled plugins only.** Inside a third-party manifest target
+  ids are unique. A *builtin* manifest may repeat an id, and two builtin manifests may share one
+  (``"pdf"`` from images and from Word, Excel and PowerPoint, each with the application it
+  needs): ``core.catalog`` merges them into one action and refuses them if they disagree.
 - A manifest that fails validation raises :class:`ManifestError` with the field that failed; the
   plugin is then skipped (S6 shows it as broken in the settings).
 """
@@ -45,6 +46,7 @@ MAX_MANIFEST_BYTES = 64 * 1024  # a manifest is a few hundred bytes; more is not
 MAX_LABEL = 16  # fits a wheel slot
 BUILTIN_PLUGIN_ID = "pillow_images"  # the bundled image converter, under ``BUILTIN_DIR``
 PDF_TOOLS_PLUGIN_ID = "pdf_tools"  # the bundled PDF tools (RD-63), beside it
+OFFICE_PLUGIN_ID = "office"  # Word, Excel and PowerPoint to PDF through the user's Office (S19)
 _PLUGIN_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _TARGET_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _ENTRY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$")
@@ -94,7 +96,7 @@ def parse_manifest(text: str, *, directory: Path, is_builtin: bool) -> Manifest:
             raise ManifestError(f"targets[{index}]: a table is required")
     targets = tuple(_target(t, plugin, is_builtin, i) for i, t in enumerate(raw_targets))
     ids = [t.id for t in targets]
-    if len(ids) != len(set(ids)):
+    if len(ids) != len(set(ids)) and not is_builtin:
         raise ManifestError("targets: ids must be unique")
     return Manifest(plugin, directory, is_builtin, targets)
 

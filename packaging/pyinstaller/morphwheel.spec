@@ -30,6 +30,8 @@ import os
 import sys
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_submodules
+
 HERE = Path(SPECPATH).resolve()  # noqa: F821 - SPECPATH is injected by PyInstaller
 sys.path.insert(0, str(HERE))
 from bundle_licenses import FORBIDDEN_PACKAGES, forbidden_present  # noqa: E402
@@ -78,7 +80,7 @@ EXCLUDES = [
 WORKER_EXCLUDES = [*EXCLUDES, "PySide6", "shiboken6"]
 
 # The bundled plugins' manifests: the GUI reads them by path and never imports the code (R5).
-BUNDLED_PLUGINS = ("pillow_images", "pdf_tools")
+BUNDLED_PLUGINS = ("pillow_images", "office", "pdf_tools")
 DATAS = [
     (str(SRC / "morphwheel" / "builtin" / plugin / "plugin.toml"), f"morphwheel/builtin/{plugin}")
     for plugin in BUNDLED_PLUGINS
@@ -103,9 +105,13 @@ gui = Analysis(  # noqa: F821
     excludes=EXCLUDES,
     noarchive=False,
 )
+# comtypes is imported on the first Office task, never at the worker's start (S19), so
+# PyInstaller can't see it: listed here, without its own tests.
+COMTYPES = collect_submodules("comtypes", filter=lambda name: ".test" not in name)
 worker = Analysis(  # noqa: F821
     [str(WORKER_ENTRY)],
     pathex=[str(SRC)],
+    hiddenimports=COMTYPES,
     excludes=WORKER_EXCLUDES,
     noarchive=False,
 )
@@ -188,6 +194,11 @@ if not PDF_LIBRARIES <= _top_names(worker):
     raise SystemExit("morphwheel.spec: the worker analysis is missing a PDF library")
 if not any(_name(dest) == "pdfium.dll" for dest, _, _ in [*worker.binaries, *worker.datas]):
     raise SystemExit("morphwheel.spec: pdfium.dll was not collected for the worker")
+# comtypes drives the user's Office from the worker only (S19, R5).
+if "comtypes" in _top_names(gui):
+    raise SystemExit("morphwheel.spec: the GUI analysis pulled in comtypes (R5)")
+if "comtypes" not in _top_names(worker):
+    raise SystemExit("morphwheel.spec: the worker analysis is missing comtypes")
 
 gui_pyz = PYZ(gui.pure)  # noqa: F821
 worker_pyz = PYZ(worker.pure)  # noqa: F821

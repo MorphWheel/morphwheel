@@ -26,6 +26,7 @@ dependencies = [
     "Pillow==13.0.0",
     "pypdf==7.2.0",  # BSD-3-Clause, pure Python: Combine and merge (RD-63)
     "pypdfium2==5.15.2",  # PDFium inside (BSD-style, no JavaScript engine): PDF pages to images
+    "comtypes==1.5.0",  # MIT, pure Python: drives the user's own Microsoft Office (RD-63, DC-13)
     "platformdirs==4.13.4",
     "tomli-w==1.2.0",
 ]
@@ -93,6 +94,10 @@ warn_unreachable = true
 module = ["pypdfium2", "pypdfium2.*"]  # ships no type information
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = ["comtypes", "comtypes.*"]  # its late-bound objects are typed as Any anyway
+ignore_missing_imports = true
+
 # --------------------------------------------------------------------------- tests
 [tool.pytest.ini_options]
 minversion = "9.0"
@@ -102,6 +107,7 @@ addopts = "-ra --strict-markers --strict-config"
 qt_api = "pyside6"
 markers = [
     "integration: spawns worker processes or runs real conversions (slower)",
+    "office: drives the Microsoft Office installed on this PC (skipped where there is none)",
 ]
 
 # --------------------------------------------------------------------------- import boundaries

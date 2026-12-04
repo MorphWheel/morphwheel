@@ -35,8 +35,8 @@ def test_the_bubble_names_the_key_from_the_settings(key: TriggerKey) -> None:
     gesture, where, updates = model.body.split("\n")
     # RD-57 (audit F1): the whole gesture, the drop on a format included.
     assert gesture == (
-        f"Start dragging an image or a PDF in File Explorer, press {KEY_NAMES[key]}, "
-        "and drop it on a slice."
+        "Start dragging an image, a PDF or an Office file in File Explorer, "
+        f"press {KEY_NAMES[key]}, and drop it on a slice."
     )
     assert where == "Its icon is next to the clock, maybe under the ^ arrow."  # F4
     assert "updates once a day" in updates  # RD-43: the check is said on the first run

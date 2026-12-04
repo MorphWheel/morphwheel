@@ -402,7 +402,8 @@ def test_got_it_is_remembered_and_quitting_is_not(
 ) -> None:
     first = first_run()
     assert _bubble(first)[0].model.body.startswith(
-        "Start dragging an image or a PDF in File Explorer, press Shift, and drop it on a slice."
+        "Start dragging an image, a PDF or an Office file in File Explorer, press Shift, "
+        "and drop it on a slice."
     )
     first.stop()  # quit with the bubble up: not an acknowledgement
     assert not _done_on_disk(app_paths_tmp)
@@ -966,8 +967,12 @@ def test_the_install_job_dies_on_the_main_thread_when_its_thread_lingers(
 
 @pytest.mark.integration
 def test_worker_check_reports_qt_free_workers(
-    app: Application, capsys: pytest.CaptureFixture[str]
+    app: Application,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))  # the Office work folders, if Office is here
     assert app.worker_check() == EXIT_OK
     out = capsys.readouterr().out
     assert "qt_loaded=False" in out
@@ -976,6 +981,7 @@ def test_worker_check_reports_qt_free_workers(
     assert "wheel icons: OK" in out
     assert "window icons: OK" in out
     assert "pdf tools: OK" in out  # a Combine and a render, in those workers (S17)
+    assert "office: OK (" in out  # a Word document converted, or no Office here (S19)
 
 
 @pytest.mark.integration
@@ -990,6 +996,38 @@ def test_worker_check_fails_when_the_pdf_tools_do_not_work(
     out = capsys.readouterr().out
     assert "pdf tools: FAILED (pages: plugin_error (boom))" in out
     assert out.strip().endswith("worker check: FAILED (pdf tools)")
+
+
+@pytest.mark.integration
+def test_worker_check_fails_when_the_office_converter_does_not_work(
+    app: Application, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A build without comtypes: the Office task fails, and not as "Office not found"."""
+    from morphwheel.app import selfcheck
+
+    problem = "office: conversion_failed (comtypes is missing)"
+    monkeypatch.setattr(selfcheck, "check_office", lambda pool: (problem, ""))
+    assert app.worker_check() == EXIT_FAILED
+    out = capsys.readouterr().out
+    assert f"office: FAILED ({problem})" in out
+    assert out.strip().endswith("worker check: FAILED (office)")
+
+
+@pytest.mark.integration
+def test_the_office_check_names_what_failed() -> None:
+    from morphwheel.app import selfcheck
+    from morphwheel.engine.worker_pool import WorkerPool
+
+    pool = WorkerPool(size=1, plugins=[])
+    pool.start()
+    try:
+        pool.wait_ready()
+        problem, note = selfcheck.check_office(pool)
+    finally:
+        pool.shutdown()
+    assert problem is not None
+    assert problem.startswith("office: plugin_error")
+    assert note == ""
 
 
 @pytest.mark.integration
@@ -1150,7 +1188,7 @@ def test_plugins_are_disabled_until_enabled_and_a_change_reaches_the_wheel_and_t
     assert calls == []
 
     app.settings_store.update(plugins=PluginPrefs(enabled=("test.echo",)))
-    assert calls == [["pillow_images", "pdf_tools", "test.echo"]]  # the workers first…
+    assert calls == [["pillow_images", "office", "pdf_tools", "test.echo"]]  # the workers first…
     assert app.catalog.target("test.echo:copy") is not None  # …then the catalog
     assert app.window._catalog is app.catalog
     assert app.dispatcher._catalog is app.catalog
@@ -1164,14 +1202,14 @@ def test_plugins_are_disabled_until_enabled_and_a_change_reaches_the_wheel_and_t
     app.settings_store.update(plugins=PluginPrefs(enabled=both.enabled, order=("test.echo",)))
     arc = [s.target.id for s in app.catalog.plan([png]).more if s.target]
     assert arc == ["ico", "test.echo:copy", "test.crash:copy"]  # the rest follow by folder name
-    assert calls[-1] == ["pillow_images", "pdf_tools", "test.echo", "test.crash"]
+    assert calls[-1] == ["pillow_images", "office", "pdf_tools", "test.echo", "test.crash"]
 
     # A folder removed while the app runs: the page asks for a rescan.
     shutil.rmtree(app_paths_tmp.plugins_dir / "test.crash")
     app.rescan_plugins()
     assert app.registry.entry("test.crash") is None  # still in the settings, names nothing
     assert app.catalog.target("test.crash:copy") is None
-    assert calls[-1] == ["pillow_images", "pdf_tools", "test.echo"]
+    assert calls[-1] == ["pillow_images", "office", "pdf_tools", "test.echo"]
 
 
 def test_the_plugins_page_and_the_trust_prompt_drive_the_registry(

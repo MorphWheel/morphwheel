@@ -50,7 +50,7 @@ from morphwheel import __version__, i18n
 from morphwheel.app import collector, selfcheck
 from morphwheel.app.controller import Controller
 from morphwheel.app.updates import Updater
-from morphwheel.core.catalog import Catalog, Target, TargetKind
+from morphwheel.core.catalog import Catalog, Engine, Target, TargetKind
 from morphwheel.core.formats import FormatId
 from morphwheel.core.jobs import DropRequest, JobResult
 from morphwheel.core.versions import Release
@@ -67,7 +67,7 @@ from morphwheel.engine.worker_pool import (
 )
 from morphwheel.i18n import translate
 from morphwheel.logs import install_crash_hooks, setup_logging
-from morphwheel.platform import autostart, backdrop, shell, system
+from morphwheel.platform import autostart, backdrop, office, shell, system
 from morphwheel.platform.modifier_poller import ModifierPoller
 from morphwheel.platform.raw_input import RawInputMonitor
 from morphwheel.platform.single_instance import SingleInstance
@@ -237,9 +237,16 @@ class _Previews(QObject):
     ready = Signal(object)  # PreviewResult
 
 
-def build_catalog(targets: Iterable[Target], missing: frozenset[FormatId]) -> Catalog:
-    """The wheel's targets (the plugin registry's, S6) and the engine registry's gaps (A6)."""
-    return Catalog.of(targets, missing_engines=missing)
+def build_catalog(
+    targets: Iterable[Target],
+    missing: frozenset[FormatId],
+    office_found: frozenset[Engine] = frozenset(Engine),
+) -> Catalog:
+    """The wheel's targets (the plugin registry's, S6), the engine registry's gaps (A6), and the
+    Office applications that weren't found (S19): their slots are drawn disabled."""
+    return Catalog.of(
+        targets, missing_engines=missing, unavailable=frozenset(Engine) - office_found
+    )
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
@@ -348,7 +355,9 @@ class Application:
         self._discovery = discover(self.paths.plugins_dir)
         self.registry: Registry = build_registry(self._discovery, settings.plugins)
         self.missing_engines = engines.missing_engines(self.paths.engines_dir)
-        self.catalog = build_catalog(self.registry.targets, self.missing_engines)
+        # Word, Excel and PowerPoint, read from the registry once (S19): nothing is started.
+        self.office_found = office.find_office()
+        self.catalog = build_catalog(self.registry.targets, self.missing_engines, self.office_found)
 
         # The engine: Qt-free workers, the dispatcher on top, undo and toasts around it.
         self.pool = WorkerPool(
@@ -460,6 +469,7 @@ class Application:
             fallback,
             ", ".join(sorted(f.value for f in self.missing_engines)) or "none",
         )
+        log.info("Office found: %s", ", ".join(sorted(self.office_found)) or "none")
 
     # ----------------------------------------------------------------- lifecycle
     def startup_checks(self) -> int | None:
@@ -739,6 +749,7 @@ class Application:
             self.settings_window.heic_install_requested.connect(self._ask_install_heic)
             self.settings_window.heic_remove_requested.connect(self._remove_heic)
             self.settings_window.set_heic_state(self._heic_state())
+            self.settings_window.set_office(self.office_found)
             self.settings_window.plugin_enable_requested.connect(self._ask_enable_plugin)
             self.settings_window.plugins_folder_requested.connect(self._open_plugins_folder)
             self.settings_window.rescan_requested.connect(self.rescan_plugins)
@@ -1000,7 +1011,7 @@ class Application:
         next plan on, the dispatcher resolves new drops against it (a job in flight keeps its
         target), and the workers find an engine that appeared after start-up by themselves."""
         self.missing_engines = engines.missing_engines(self.paths.engines_dir)
-        self.catalog = build_catalog(self.registry.targets, self.missing_engines)
+        self.catalog = build_catalog(self.registry.targets, self.missing_engines, self.office_found)
         self.window.set_catalog(self.catalog)
         self.dispatcher.set_catalog(self.catalog)
         self._push_heic_state()
@@ -1043,11 +1054,13 @@ class Application:
         build's smoke test, so it also loads the wheel's icons and the windows' icons, which need
         Qt's SVG plugin and the bundled files, and fails if one doesn't load (RD-36, RD-44).
         It runs the bundled PDF tools once in those workers too (S17): they need a library file
-        that only a complete build carries."""
+        that only a complete build carries. And the Office converter (S19): comtypes is loaded
+        on its first task only, so only a task proves the build has it."""
         self.pool.start()
         try:
             infos = self.pool.wait_ready()
             pdf_problem = selfcheck.check_pdf_tools(self.pool)
+            office_problem, office_note = selfcheck.check_office(self.pool)
         finally:
             self.pool.shutdown()
         ok = len(infos) == self.pool.size and not any(i.qt_loaded for i in infos)
@@ -1069,6 +1082,9 @@ class Application:
         pdf_tools = "OK" if pdf_problem is None else f"FAILED ({pdf_problem})"
         log.info("pdf tools: %s", pdf_tools)
         print(f"pdf tools: {pdf_tools}")
+        office = f"OK ({office_note})" if office_problem is None else f"FAILED ({office_problem})"
+        log.info("office: %s", office)
+        print(f"office: {office}")
         verdict = "OK" if ok else f"FAILED ({len(infos)} of {self.pool.size} ready)"
         if ok and broken:
             verdict = "FAILED (wheel icons)"
@@ -1076,8 +1092,12 @@ class Application:
             verdict = "FAILED (window icons)"
         elif ok and pdf_problem is not None:
             verdict = "FAILED (pdf tools)"
+        elif ok and office_problem is not None:
+            verdict = "FAILED (office)"
         print(f"worker check: {verdict}")
-        passed = ok and not broken and not missing and pdf_problem is None
+        passed = (
+            ok and not broken and not missing and pdf_problem is None and office_problem is None
+        )
         return EXIT_OK if passed else EXIT_FAILED
 
 

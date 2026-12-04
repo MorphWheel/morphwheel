@@ -135,3 +135,19 @@ class PasswordProtectedError(ConversionError):
 
 class TooManyPagesError(ConversionError):
     """The input has more pages than the converter takes in one conversion (0.2)."""
+
+
+class ActiveContentError(ConversionError):
+    """The input carries macros or controls (0.2). Morphwheel never lets them run, so a file with
+    them is refused rather than converted with them switched off behind the user's back."""
+
+
+class ApplicationInUseError(ConversionError):
+    """The application the target drives is open for the user, and sharing it would put their
+    work at risk (0.2). Raised by Morphwheel's own Office converter for PowerPoint, which the
+    toast names."""
+
+
+class ApplicationUnavailableError(ConversionError):
+    """The application the target drives couldn't be started, or refused a safety setting (0.2).
+    The toast names Microsoft Office, the only application a bundled target drives."""

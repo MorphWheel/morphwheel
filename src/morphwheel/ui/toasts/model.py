@@ -359,6 +359,19 @@ def reason_text(code: ErrorCode | None) -> str:
         ErrorCode.TOO_MANY_PAGES: translate(
             "Toast", "The PDF has too many pages. Up to 2,000 pages can be saved as images."
         ),
+        ErrorCode.ACTIVE_CONTENT: translate(
+            "Toast",
+            "The file has macros, controls or an embedded web page, which Morphwheel never "
+            "opens. Save a copy without them, then try again.",
+        ),
+        ErrorCode.APP_IN_USE: translate(
+            "Toast",
+            "PowerPoint is open. Close it, then try again: Morphwheel doesn't share it with "
+            "your work.",
+        ),
+        ErrorCode.APP_UNAVAILABLE: translate(
+            "Toast", "Microsoft Office couldn't be started. Check that it opens, then try again."
+        ),
         ErrorCode.NOT_SMALLER: translate(
             "Toast", "It's already as small as it gets, so no new file was made."
         ),

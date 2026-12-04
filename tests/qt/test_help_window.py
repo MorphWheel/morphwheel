@@ -24,13 +24,15 @@ def test_the_three_steps_say_the_whole_gesture(qtbot: QtBot) -> None:
     qtbot.addWidget(window)
     assert window.windowTitle() == "How to use Morphwheel"
     assert [s.caption.text() for s in window.steps] == [
-        "1. Start dragging an image or a PDF in File Explorer.",
+        "1. Start dragging an image, a PDF or an Office file in File Explorer.",
         "2. Press Shift. The wheel opens at the pointer.",
         "3. Drop it on a slice. A new file appears beside it.",
     ]
     assert [s.picture.kind for s in window.steps] == ["drag", "key", "drop"]
     assert window.steps[1].picture.key_label == "Shift"
     assert "never changed" in window.safe.text()  # the safety promise, said once
+    assert "your own Microsoft Office" in window.office.text()  # S19: no Office, no PDF slice
+    assert "greyed out" in window.office.text()
 
 
 def test_every_silent_case_is_named() -> None:
