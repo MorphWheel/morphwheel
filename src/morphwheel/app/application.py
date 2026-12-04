@@ -514,6 +514,9 @@ class Application:
         self._update_wanted = False  # the cancel below must not start a download now
         if self.combine_window is not None:
             self.combine_window.cancel()  # nothing was made, and nothing will be
+            # Let go now, while Qt is alive: a window still held when Python finalizes is
+            # destroyed by Qt too late, and the process crashes at exit.
+            self.combine_window = None
         self.tray.hide()
         self.controller.stop()
         self.toasts.dismiss_all()

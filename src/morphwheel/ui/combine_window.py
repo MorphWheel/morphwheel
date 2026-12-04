@@ -109,8 +109,11 @@ class CombineWindow(QWidget):
             # Enter presses the button that has the focus (Cancel must cancel); without
             # this the key falls through to the window, which confirms.
             button.setAutoDefault(True)
-        self.up_button.clicked.connect(lambda: self.move_current(-1))
-        self.down_button.clicked.connect(lambda: self.move_current(1))
+        # Bound methods, never a lambda capturing ``self``: the connection would hold the window
+        # from C++, so it would never be freed and Qt would destroy it while Python finalizes,
+        # a crash at exit (see ``ui/tray.py``).
+        self.up_button.clicked.connect(self._move_up)
+        self.down_button.clicked.connect(self._move_down)
         self.cancel_button.clicked.connect(self.cancel)
         self.combine_button.clicked.connect(self.confirm)
         buttons = QHBoxLayout()
@@ -173,6 +176,12 @@ class CombineWindow(QWidget):
         self.list.setCurrentRow(target)
         self._renumber()
         self._sync_buttons()
+
+    def _move_up(self) -> None:
+        self.move_current(-1)
+
+    def _move_down(self) -> None:
+        self.move_current(1)
 
     def _renumber(self, *_: object) -> None:
         count = self.list.count()

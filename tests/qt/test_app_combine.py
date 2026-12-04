@@ -292,3 +292,18 @@ def test_quitting_under_the_question_starts_no_update(
     assert started == []
     assert not window.waiting
     assert tree(folder) == ["a.png", "b.png"]
+
+
+def test_stop_lets_go_of_the_window(app: Application, qtbot: QtBot, tmp_path: Path) -> None:
+    """A window still held when Python finalizes is destroyed by Qt too late: a crash at exit
+    (0xC0000409, seen on CI after S18). ``stop()`` lets go of it while Qt is alive."""
+    import gc
+    import weakref
+
+    folder = tmp_path / "scans"
+    drop(app, "combine", image(folder, "a.png", RED), image(folder, "b.png", GREEN))
+    gone = weakref.ref(shown(app, qtbot))
+    app.stop()
+    gc.collect()
+    assert app.combine_window is None
+    assert gone() is None

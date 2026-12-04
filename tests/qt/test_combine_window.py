@@ -330,3 +330,18 @@ def test_enter_presses_the_button_that_has_the_focus(window: CombineWindow, qtbo
     window.combine_button.setFocus()
     QTest.keyClick(window.combine_button, Qt.Key.Key_Return)
     assert len(heard.confirmed) == 1  # once, not once by the button and once by the window
+
+
+def test_a_window_nobody_holds_is_freed() -> None:
+    """No slot keeps the window alive from C++ (a lambda capturing ``self`` would): a window that
+    outlives its app is destroyed by Qt while Python finalizes, and the process crashes at exit
+    (0xC0000409, seen on CI after S18). The no-lambda rule of ``ui/tray.py``."""
+    import gc
+    import weakref
+
+    window = CombineWindow()
+    window.set_files(FILES)
+    gone = weakref.ref(window)
+    del window
+    gc.collect()
+    assert gone() is None
