@@ -192,6 +192,11 @@ class FakeHost:
         self.app = FakeApp(kind, self.events, **behaviour)
         object.__setattr__(self.app, "host", self)
         self.created = False
+        self.missing = object()  # COM's "argument not given"
+
+    def later(self, work: Any, name: str) -> None:
+        self.events.append(f"later:{name}")  # the tests run it at once, in order
+        work()
 
     def create(self, prog_id: str) -> Any:
         self.events.append(f"create:{prog_id}")
@@ -250,8 +255,10 @@ def test_macros_are_off_before_anything_opens_and_office_ends(kind: Engine, tmp_
         i for i, e in enumerate(events) if e.startswith("open:")
     )
     assert events.index("job.assign:77") < events.index(f"app.AutomationSecurity={FORCE_DISABLE}")
-    ending = [e for e in events if e != "mutex.close"]
+    ending = [e for e in events if e != "mutex.close" and not e.startswith("later:")]
     assert ending[-3:] == ["quit", "job.close", "process.close"]
+    # Excel's wait for its exit runs off the worker's thread; the others' don't
+    assert any(e.startswith("later:") for e in events) == (kind is Engine.EXCEL)
     assert "terminate" not in events
     assert "job.release" not in events
 
@@ -323,6 +330,21 @@ def test_word_made_visible_is_a_users_document_too(tmp_path: Path) -> None:
 
 def test_an_office_that_does_not_quit_is_ended(tmp_path: Path) -> None:
     host = FakeHost(Engine.EXCEL, quits=False)
+    run(host, tmp_path)
+    assert host.events[-5:] == [
+        "quit", "later:Excel.Application exit", "terminate", "job.close", "process.close"
+    ]  # fmt: skip
+
+
+def test_excel_is_waited_for_here_when_no_thread_can_be_had(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = FakeHost(Engine.EXCEL, quits=False)
+
+    def no_thread(work: Any, name: str) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(host, "later", no_thread)
     run(host, tmp_path)
     assert host.events[-4:] == ["quit", "terminate", "job.close", "process.close"]
 
@@ -423,6 +445,8 @@ def test_the_password_is_made_up_and_the_copy_is_read_only(tmp_path: Path) -> No
             assert args[2] is True  # ReadOnly
             assert args[3] is False  # AddToRecentFiles
             assert args[4] == session.FAKE_PASSWORD
+            assert args[7:11] == (host.missing,) * 4  # Word's own defaults
+            assert args[11] is False  # Visible: no Reading Locations entry
         elif kind is Engine.EXCEL:
             assert args[1] == 0  # UpdateLinks: never
             assert args[2] is True  # ReadOnly

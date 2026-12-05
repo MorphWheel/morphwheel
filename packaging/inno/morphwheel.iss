@@ -133,8 +133,8 @@ english.WizardSelectTasks=Install {#AppName}
 english.SelectTasksDesc={#AppName} installs for you only. No administrator rights are needed.
 english.SelectTasksLabel2=Choose whether {#AppName} starts with Windows, then click Install.
 english.FinishedHeadingLabel={#AppName} is installed
-english.FinishedLabelNoIcons=Start dragging a file in File Explorer, press Shift, and drop it on a format. {#AppName} waits in the tray, next to the clock.
-english.FinishedLabel=Start dragging a file in File Explorer, press Shift, and drop it on a format. {#AppName} waits in the tray, next to the clock.
+english.FinishedLabelNoIcons=Start dragging a file in File Explorer, press Shift, and drop it on a slice. {#AppName} waits in the tray, next to the clock.
+english.FinishedLabel=Start dragging a file in File Explorer, press Shift, and drop it on a slice. {#AppName} waits in the tray, next to the clock.
 
 [CustomMessages]
 english.ElevatedRefused={#AppName} installs for your user account only and must not run as administrator.%nStart it again without "Run as administrator".

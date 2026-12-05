@@ -13,7 +13,7 @@ there fails here first:
 - ``README.md`` names the winget identifier, the installer file name, and links the other four.
 - ``PRIVACY.md`` quotes the consent dialog's sentence, names the download host the engine module
   uses, the app's folders, the Downloads fallback and the Run key.
-- ``SECURITY.md`` names the private reporting route and the worker time limit.
+- ``SECURITY.md`` names the private reporting route, the worker time limit and the current version.
 """
 
 from __future__ import annotations
@@ -176,6 +176,31 @@ def test_the_readme_names_the_install_facts_and_links_the_policies() -> None:
     assert APP_NAME in README
 
 
+def test_the_readme_names_every_slot_the_wheel_offers() -> None:
+    """The README's table of what the wheel offers keeps up with the bundled manifests (S20)."""
+    from morphwheel.plugins.manifest import (
+        PDF_TOOLS_PLUGIN_ID,
+        builtin_manifest,
+        bundled_manifest,
+    )
+
+    labels = {
+        t.label
+        for m in (
+            builtin_manifest(),
+            bundled_manifest(PDF_TOOLS_PLUGIN_ID),
+            bundled_manifest("office"),
+        )
+        for t in m.targets
+    }
+    for label in labels:
+        assert f"**{label}" in README or f", {label}" in README or f"{label} in More" in README, (
+            label
+        )
+    for extension in (".docx", ".xlsx", ".pptx"):
+        assert extension in README
+
+
 def test_the_privacy_policy_matches_the_engine_download_and_the_paths(tmp_path: Path) -> None:
     host = urlsplit(engines.HEIC_WHEEL.url).netloc
     assert f"`{host}`" in PRIVACY
@@ -203,5 +228,5 @@ def test_the_privacy_policy_matches_the_engine_download_and_the_paths(tmp_path: 
 def test_the_security_policy_names_the_route_and_the_limit() -> None:
     assert "Report a vulnerability" in SECURITY
     assert f"{int(DEFAULT_TASK_TIMEOUT_S)}-second limit" in SECURITY
-    assert "RD-28" in SECURITY
-    assert "RD-8" in SECURITY
+    minor = ".".join(morphwheel.__version__.split(".")[:2])
+    assert f"| {minor}.x | yes |" in SECURITY  # the supported version is the current one

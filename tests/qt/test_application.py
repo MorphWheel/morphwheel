@@ -331,7 +331,7 @@ def test_the_tray_follows_the_settings_the_jobs_and_the_alerts(
     app._on_job_started("k", 1)
     app._on_job_finished(JobResult("k", target, (changed,)))
     assert tray.state is TrayState.ALERT
-    assert tray.tooltip == "1 problem — click for details"
+    assert tray.tooltip == "1 problem. Click for details."
     tray._on_activated(QSystemTrayIcon.ActivationReason.Trigger)  # a left click: the details
     assert tray.state is TrayState.NORMAL
     details = app._details
@@ -869,7 +869,10 @@ def test_a_removal_with_files_in_use_says_the_rest_goes_later(
     toast = _heic_toast(app)
     assert toast is not None
     assert toast.model.title == "HEIC support removed"
-    assert toast.model.body == "The files still in use go at the next start."
+    assert (
+        toast.model.body
+        == "Some files were in use. They'll be removed the next time Morphwheel starts."
+    )
     assert folder.exists()
 
 
@@ -1286,6 +1289,30 @@ def test_windows_asking_to_close_quits_the_app(
     app.window.close()
     assert quits == [1]
     assert not app.window.isVisible()
+
+
+def test_windows_asking_settings_to_close_quits_the_app(
+    app: Application, monkeypatch: pytest.MonkeyPatch, qtbot: QtBot
+) -> None:
+    """RD-47: with Settings open, Windows asks Settings, not the hidden wheel; it still quits."""
+    import ctypes
+    from ctypes import wintypes as wt
+
+    from morphwheel.platform.close_requests import WM_CLOSE
+
+    quits: list[int] = []
+    monkeypatch.setattr(app.qapp, "quit", lambda: quits.append(1))
+    app.show_settings()
+    window = app.settings_window
+    assert window is not None
+    qtbot.waitExposed(window)
+    msg = wt.MSG(wt.HWND(int(window.winId())), WM_CLOSE, 0, 0, 500)
+    seen = [  # taskkill's posted close: from the queue, then in the window procedure
+        app.close_filter.nativeEventFilter(b"windows_generic_MSG", ctypes.addressof(msg))[0]
+        for _ in range(2)
+    ]
+    assert seen == [False, True]
+    assert quits == [1]
 
 
 def test_the_app_wires_windows_glass_into_the_toasts_and_settings(make_app: MakeApp) -> None:

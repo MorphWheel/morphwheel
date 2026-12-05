@@ -632,7 +632,9 @@ class SettingsWindow(QWidget):
             _SettingRow(
                 translate("Settings", "Animations"),
                 translate(
-                    "Settings", "Windows turns them off over Remote Desktop. On shows them anyway."
+                    "Settings",
+                    "Follow Windows uses your Windows setting, which is off over Remote Desktop. "
+                    "On always shows them.",
                 ),
                 self.animations,
             )
@@ -797,8 +799,8 @@ class SettingsWindow(QWidget):
         self.order_hint = _secondary(
             translate(
                 "Settings",
-                "The rows' order is the order of the formats in the wheel's More menu: drag a "
-                "row, or use Move up and Move down. A check box turns a plugin on.",
+                "Plugins appear in the wheel's More menu in this order. Drag a row, or use Move "
+                "up and Move down. Select a plugin's check box to turn it on.",
             )
         )
         card.add_widget(self.order_hint)
@@ -828,8 +830,8 @@ class SettingsWindow(QWidget):
         warning = _secondary(
             translate(
                 "Settings",
-                "Plugins are Python code that runs with your permissions. Only enable plugins "
-                "you trust.",
+                "Plugins are Python code and run with your permissions. Only turn on plugins you "
+                "trust.",
             )
         )
         column.addWidget(warning)
@@ -871,7 +873,7 @@ class SettingsWindow(QWidget):
         blurb = QLabel(
             translate(
                 "Settings",
-                "Drag a file in File Explorer, press Shift, and drop it on a format. "
+                "Drag a file in File Explorer, press Shift, and drop it on a slice. "
                 "Free and open source (MIT license).",
             )
         )
@@ -1107,7 +1109,7 @@ class SettingsWindow(QWidget):
         if overflow:
             note = translate(
                 "Settings",
-                "%n enabled format(s) left out of the wheel's More menu.",
+                "Left out of the wheel's More menu: %n format(s)",
                 None,
                 overflow,
             )
@@ -1280,11 +1282,11 @@ class SettingsWindow(QWidget):
         if self._pending_error is not None:
             text = "⚠ " + translate(
                 "Settings",
-                "Couldn't save the settings: %1. The change is in force until Morphwheel quits.",
+                "Couldn't save your settings (%1). Your change applies until you quit Morphwheel.",
             ).replace("%1", self._pending_error)
         elif self._store.problems:
             text = (
-                translate("Settings", "Some settings fell back to their defaults:")
+                translate("Settings", "These settings couldn't be read and were reset:")
                 + "\n"
                 + "\n".join(self._store.problems)
             )
@@ -1343,12 +1345,14 @@ def _plugin_row_text(entry: PluginEntry) -> str:
 
 
 _BROKEN_HEADLINES: dict[BrokenKind, str] = {  # one per kind: a test holds it complete
-    BrokenKind.LINK: QT_TRANSLATE_NOOP("Settings", "Links aren't followed; copy the folder here"),
+    BrokenKind.LINK: QT_TRANSLATE_NOOP(
+        "Settings", "This is a shortcut. Copy the plugin folder itself here."
+    ),
     BrokenKind.NO_MANIFEST: QT_TRANSLATE_NOOP("Settings", "No plugin.toml"),
     BrokenKind.MISPLACED: QT_TRANSLATE_NOOP(
         "Settings", "plugin.toml must be inside a plugin folder"
     ),
-    BrokenKind.INVALID: QT_TRANSLATE_NOOP("Settings", "The manifest is invalid"),
+    BrokenKind.INVALID: QT_TRANSLATE_NOOP("Settings", "plugin.toml has an error"),
     BrokenKind.NAME_MISMATCH: QT_TRANSLATE_NOOP(
         "Settings", "The folder name doesn't match the plugin id"
     ),

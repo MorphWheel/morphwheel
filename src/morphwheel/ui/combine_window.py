@@ -88,7 +88,7 @@ class CombineWindow(QWidget):
         self.note = QLabel(
             translate(
                 "Combine",
-                "The PDF is saved beside the first file and named after it. "
+                "The PDF is saved next to the first file and named after it. "
                 "Your files are not changed.",
             )
         )

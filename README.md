@@ -6,24 +6,26 @@
 > Windows 11. It is an early (0.x) version: the installer isn't code-signed yet, so Windows may
 > warn before running it.
 
-Start dragging an image in File Explorer and press **Shift**. A wheel of formats appears around your
-cursor. Drop the file on a format, and a new converted file is created next to the original. No app
-window opens; a small toast in the corner shows the result, with *Show in folder* and *Undo*.
+Start dragging an image, a PDF or an Office file in File Explorer and press **Shift**. A wheel of
+formats appears around your cursor. Drop the file on a format, and a new converted file is created
+next to the original. No app window opens; a small notification in the corner shows the result, with
+*Show in folder* and *Undo*.
 
-Morphwheel is a free, open-source (MIT) file converter for Windows. Today it converts images;
-document formats (PDF, Word, Excel) are planned.
+Morphwheel is a free, open-source (MIT) file converter for Windows. It converts images, combines
+images and PDFs into one PDF, saves a PDF's pages as images, and turns Word, Excel and PowerPoint
+files into PDFs through your own Microsoft Office.
 
-## Promises
+## What you can count on
 
 - **Your original file is never touched.** Morphwheel never moves, overwrites or deletes a source file.
   Every drop is accepted as a copy, outputs are always new files, and each source is checked after
   every conversion.
-- **Local and private.** Your images never leave your PC, and there is no telemetry. The only
+- **Local and private.** Your files never leave your PC, and there is no telemetry. The only
   network use is a daily check for a new version (off with one switch) and downloads you ask for:
-  an update, or an engine such as HEIC support. See [PRIVACY.md](PRIVACY.md).
+  an update, or HEIC support. See [PRIVACY.md](PRIVACY.md).
 - **One-click updates.** When a new version is out, Morphwheel says so; *Update* downloads it,
   checks the maintainer's signature, installs it and starts again.
-- **Extensible in Python.** The built-in converter uses the same plugin API you can use to write your
+- **Extensible in Python.** The built-in converters use the same plugin API you can use to write your
   own. See [docs/plugins.md](docs/plugins.md).
 
 ## Install
@@ -32,7 +34,7 @@ document formats (PDF, Word, Excel) are planned.
   [Releases](https://github.com/MorphWheel/morphwheel/releases) page and run it. It installs for
   your user account only, into `%LOCALAPPDATA%\Programs\Morphwheel`, and needs no administrator
   rights (it refuses to run as administrator). The optional *Start with Windows* box is off by default.
-  `SHA256SUMS.txt` beside the installer lets you verify the download.
+  `SHA256SUMS.txt`, next to the installer, lets you verify the download.
 - **winget**, once the first stable release is published and accepted into the community
   repository:
 
@@ -48,37 +50,49 @@ Windows 11 is supported; Windows 10 22H2 is best-effort. 64-bit only.
 
 ## Use
 
-1. Start dragging one or more image files in File Explorer or on the Desktop.
-2. Press **Shift**. The wheel appears at the cursor: **JPG, PNG, WebP, AVIF, Compress, PDF, ICO** and
-   **More** (your plugins). The wheel stays open after you release Shift.
-3. Drop on a slot. A slot that cannot take the dragged files is disabled and says why.
+1. Start dragging one or more files in File Explorer or on the Desktop.
+2. Press **Shift**. The wheel appears at the cursor, with the formats the dragged files can become
+   (below) and **More** (ICO and your plugins). The wheel stays open after you release Shift.
+3. Drop on a slice. A slice that can't take the dragged files is grayed out, and the wheel says why.
    Dropping in the center cancels; moving out past the wheel returns to a normal drag.
-4. The toast shows the result. *Undo* sends the new file to the Recycle Bin (only the file Morphwheel
+4. A notification shows the result. *Undo* sends the new file to the Recycle Bin (only the file Morphwheel
    created, and only if it is unchanged since).
 
-Inputs: JPG, PNG, WebP, AVIF, BMP, TIFF and static GIF, plus HEIC/HEIF with the opt-in engine.
+What the wheel offers:
+
+| Dragged | Formats |
+|---|---|
+| Images: JPG, PNG, WebP, AVIF, BMP, TIFF, static GIF, and HEIC/HEIF with the opt-in engine | **JPG, PNG, WebP, AVIF, Compress, PDF, Combine**; ICO in More |
+| A PDF | **JPG** and **PNG** (its pages, into a new folder), **Combine** |
+| Images and PDFs together | **Combine**, and **PDF** for the images |
+| A `.docx`, `.xlsx` or `.pptx` | **PDF**, when Microsoft Office is installed |
+
 *Compress* writes a smaller copy, resized to a 2048 px longest side, and keeps it only if it is
-actually smaller.
+actually smaller. *Combine* opens a window first: put the files in order, then choose *Combine*;
+nothing is made until you do. Word, Excel and PowerPoint files are laid out by your own Office,
+hidden, from a private copy with its internet links cut and macros off; files with macros are
+refused (see [PRIVACY.md](PRIVACY.md)).
 
 The tray menu has *Undo last conversion*, *Show last result*, *Pause Morphwheel*, *Settings…*,
 *How to use*, *About Morphwheel* and *Quit*.
 The trigger key is Shift. Settings cover the wheel size, the quality per format,
-the Compress preset, *Start with Windows* and the plugins. The UI language follows Windows; it can
-be set in `settings.toml` (there is no picker yet).
+the Compress preset, the resolution of PDF pages saved as images, *Start with Windows* and the
+plugins. The language follows Windows. You can also set it in `settings.toml`; there's no picker
+yet.
 
 ### HEIC and HEIF
 
-HEIC input is an opt-in download. In **Settings › Conversion › HEIC support**, choose *Install…*: after a
-consent dialog, Morphwheel downloads the pinned `pillow-heif` wheel from PyPI, verifies its SHA-256
-and keeps it in your profile (`%LOCALAPPDATA%\Morphwheel\engines\`). It is never part of the
-installer, because its wheel bundles GPL-licensed codecs; Morphwheel itself stays MIT. *Remove* in the
-same place deletes it.
+HEIC support is an optional download. In **Settings > Conversion > HEIC support**, choose
+*Install…*. After you agree, Morphwheel downloads the pinned `pillow-heif` wheel from PyPI, checks
+its SHA-256, and keeps it in your profile (`%LOCALAPPDATA%\Morphwheel\engines\`). It's never part
+of the installer, because its wheel bundles GPL-licensed codecs; Morphwheel itself stays MIT.
+*Remove*, in the same place, deletes it.
 
 ### Plugins
 
 A plugin is a folder with a `plugin.toml` and a converter module, under
-`%APPDATA%\Morphwheel\plugins\`. Plugins are disabled until you enable them on the *Plugins* page, and
-they run as your user in a worker process, so only enable plugins from sources you trust.
+`%APPDATA%\Morphwheel\plugins\`. Plugins are off until you turn them on, on the *Plugins* page. They run as you, in a worker
+process, so only turn on plugins you trust.
 [docs/plugins.md](docs/plugins.md) has a converter in thirty lines, the contract, and the rules.
 
 ## Privacy and security
@@ -102,12 +116,14 @@ py -3.12 -m venv .venv
 .venv\Scripts\lint-imports.exe
 ```
 
-Run from source with `.venv\Scripts\python.exe -m morphwheel`; `--debug` adds a verbose log on the
-console, `--any-source` opens the wheel for drags from any window, and `--motion on` or `off` forces
-animations over the *Animations* setting (Settings → General → Appearance, which by default follows
-Windows' *Animation effects* switch, off over Remote Desktop).
-`--install-heic` installs the HEIC engine from the command line, and `--worker-check` is the
-smoke test the release build runs.
+Run from source with `.venv\Scripts\python.exe -m morphwheel`. Useful switches:
+
+- `--debug`: a verbose log, also on the console.
+- `--any-source`: open the wheel for drags from any window, not only File Explorer.
+- `--motion on` or `--motion off`: force animations on or off, whatever the *Animations* setting
+  says (Settings > General > Appearance).
+- `--install-heic`: install HEIC support from the command line.
+- `--worker-check`: the smoke test the release build runs.
 
 Building the installer: `pyinstaller packaging/pyinstaller/morphwheel.spec`, then
 `ISCC.exe packaging\inno\morphwheel.iss` (Inno Setup 6.3 or later). The release workflow in

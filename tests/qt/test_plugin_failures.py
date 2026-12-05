@@ -137,10 +137,7 @@ def test_a_plugin_broken_at_import_is_a_plugin_error_not_a_crash(
     assert result.outcome is JobOutcome.FAILED
     assert result.failed[0].error is ErrorCode.PLUGIN_ERROR
     assert "can't import 'broken_plugin'" in (result.failed[0].detail or "")  # the log's line
-    assert (
-        failure_toast(app, "photo.jpg")
-        == "The converter reported an error. Details has its message."
-    )
+    assert failure_toast(app, "photo.jpg") == "The conversion failed. Click Details to see why."
     assert sorted(p.name for p in src.parent.iterdir()) == ["photo.jpg"]
     the_app_still_converts(app, qtbot, src, replaced=False)  # a plugin error, not a crash
 

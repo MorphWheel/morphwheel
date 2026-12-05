@@ -7,6 +7,42 @@ All notable changes to Morphwheel are recorded here. The format follows
 The release workflow turns a version's section into the GitHub Release notes, so a version's
 section exists before its tag, headed `## [x.y.z] - Unreleased` until the release date is set.
 
+## [0.4.0] - 2026-12-05
+
+### Added
+
+- Combine into one PDF. Drag two or more images or PDFs onto the Combine slice. A window lists
+  them in name order, each with a small picture of its first page. Drag the rows, or use Move up
+  and Move down, then choose Combine. Nothing is made until you do. This also merges PDFs.
+- A PDF's pages as images. Drop a PDF on JPG or PNG, and its pages are saved in a new folder next
+  to it.
+- Word, Excel and PowerPoint to PDF. Drop a `.docx`, `.xlsx` or `.pptx` on PDF, and your own
+  Microsoft Office lays it out, hidden, then closes. Without Office, the slice is grayed out and
+  says so. Office only ever opens a private copy, with its links to the internet cut and macros
+  off. Files with macros, controls or embedded web pages are refused. See [PRIVACY.md](PRIVACY.md).
+- A PDF section in Settings, for the resolution of pages saved as images (150 dpi unless you change
+  it). Settings > Conversion > Formats shows which Office apps were found.
+
+### Changed
+
+- An image's wheel has Combine where ICO was. ICO is now the first item in the More menu.
+- An image dropped on PDF keeps its picture data: a JPEG isn't compressed again, and a PNG stays
+  lossless.
+- The line under the wheel says what a drop will do, such as "Save the pages as JPG".
+- The countdown ring on a notification empties smoothly, even with animations off.
+- A conversion that needs more than 4 GB of memory stops with a message, instead of slowing the
+  PC down. A PDF of more than 2,000 pages isn't split into images.
+- Clearer wording throughout the app, and a rewritten privacy and security policy.
+
+### Fixed
+
+- Morphwheel could crash as it quit, after the Combine window had been used.
+- When Windows asked Morphwheel to close (for example with `taskkill`) while Settings was open,
+  only Settings closed. Morphwheel now quits, whichever of its windows is open.
+- A notification could close by itself after Keep it, although the pointer was still on it.
+- Word no longer remembers a reading position for each document Morphwheel converts.
+- An Excel file's PDF is reported as soon as it is made, instead of after Excel has closed.
+
 ## [0.3.0] - 2026-12-01
 
 ### Added

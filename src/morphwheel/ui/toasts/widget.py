@@ -19,10 +19,12 @@ Rules:
   from a fresh theme and never re-themed.
 - **The countdown is on the close button (RD-60).** A toast that closes by itself shows a ring
   around its ✕ that empties as the time runs out; the pointer over the toast stops it, and it
-  goes on from where it was (never under ``MIN_PAUSE_MS``). A sticky toast has no ring. The
-  ring is redrawn every ``COUNTDOWN_FRAME_MS`` whatever the Animations setting says (RD-64):
-  it is a clock, not decoration, and a clock that jumps once a second reads as broken. Both
-  of its timers are precise ones, so the ring is empty exactly when the toast leaves.
+  goes on from where it was (never under ``MIN_PAUSE_MS``). A Leave while the pointer is still
+  inside (Qt sends one when the buttons under it are swapped) doesn't count. A sticky toast
+  has no ring. The ring is redrawn every ``COUNTDOWN_FRAME_MS`` whatever the Animations
+  setting says (RD-64): it is a clock, not decoration, and a clock that jumps once a second
+  reads as broken. Both of its timers are precise ones, so the ring is empty exactly when the
+  toast leaves.
 - **Undo asks first, inside the toast (RD-60).** An action that carries a ``ToastConfirm`` turns
   the toast into its question: the title and body change, the buttons become the two answers,
   and a ``CONFIRM_MS`` countdown runs. The accepting answer fires the action and closes the
@@ -62,6 +64,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor,
+    QCursor,
     QEnterEvent,
     QFont,
     QFontMetrics,
@@ -599,8 +602,13 @@ class ToastWidget(QWidget):
         super().enterEvent(event)
 
     def leaveEvent(self, event: QEvent) -> None:
-        self._hovered = False
-        self.start_countdown()
+        # Swapping the buttons under a resting pointer (Undo -> the question -> the result) hides
+        # the widget it was on, and Qt then sends this window a Leave although the pointer never
+        # left (seen on Windows, 2026-12-05). Only a pointer that is really outside resumes the
+        # countdown.
+        if not self.frameGeometry().contains(QCursor.pos()):
+            self._hovered = False
+            self.start_countdown()
         super().leaveEvent(event)
 
     # ----------------------------------------------------------------- leaving

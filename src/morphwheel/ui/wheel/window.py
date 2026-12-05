@@ -510,7 +510,7 @@ class WheelWindow(QWidget):
         """The line under the wheel: the file, what a drop here does, or why it can't (RD-56)."""
         kind = hub.kind
         if kind is HubKind.GAVE_UP:
-            return self.tr("Can't read this drag")
+            return self.tr("Can't read these files")
         if kind is HubKind.FILES:
             return self._files[0].path.name if hub.file_count == 1 and self._files else ""
         if kind is HubKind.TARGET and hub.target is not None:
@@ -553,10 +553,10 @@ class WheelWindow(QWidget):
             Reason.ANIMATED: self.tr("Animated images aren't supported"),
             Reason.UNKNOWN_FORMAT: self.tr("Unknown format"),
             Reason.UNSUPPORTED_FORMAT: self.tr("Not a supported format"),
-            Reason.NO_COMMON_FORMAT: self.tr("No common format"),
+            Reason.NO_COMMON_FORMAT: self.tr("No format fits all these files"),
             Reason.IS_SOURCE: self.tr("Already this format"),
-            Reason.CONVERT_FIRST: self.tr("Convert first"),
-            Reason.NOT_FOR_THESE_FILES: self.tr("Not for these files"),
+            Reason.CONVERT_FIRST: self.tr("Can't compress this format"),
+            Reason.NOT_FOR_THESE_FILES: self.tr("Can't take these files"),
             Reason.NEEDS_MORE_FILES: self.tr("Needs two or more files"),
             Reason.NEEDS_ENGINE: self.tr("Needs Microsoft Office"),
         }

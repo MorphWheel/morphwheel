@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Morphwheel: free drag-and-drop file converter for Windows</title>
-  <meta name="description" content="Shift-drag a file in File Explorer and drop it on a format. Images today (JPG, PNG, WebP, AVIF, PDF, ICO), documents next. Free, open source, and your files stay on your PC.">
+  <meta name="description" content="Shift-drag a file in File Explorer and drop it on the wheel. Images to JPG, PNG, WebP, AVIF or ICO; images and PDFs into one PDF; Word, Excel and PowerPoint to PDF. Free, open source, and your files stay on your PC.">
   <link rel="canonical" href="https://morphwheel.yuvalrahamim.com/">
   <meta name="author" content="Yuval Rahamim">
   <meta name="color-scheme" content="dark light">
@@ -32,7 +32,7 @@
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "Morphwheel",
-    "description": "A Windows utility that converts files during a drag in File Explorer, starting with images: press Shift while dragging, and a wheel of formats appears at the cursor. Dropping the file on a format saves a converted copy next to the original.",
+    "description": "A Windows utility that converts files during a drag in File Explorer, images and documents: press Shift while dragging, and a wheel of formats appears at the cursor. Dropping the file on a format saves a converted copy next to the original.",
     "url": "https://morphwheel.yuvalrahamim.com/",
     "downloadUrl": "https://github.com/MorphWheel/morphwheel/releases/download/v0.3.0/morphwheel-0.3.0-setup.exe",
     "softwareVersion": "0.3.0",
@@ -52,6 +52,9 @@
     "featureList": [
       "Convert images to JPG, PNG, WebP, AVIF, PDF or ICO from File Explorer",
       "Compress images to a smaller copy",
+      "Combine images and PDFs into one PDF, in the order you choose",
+      "Save a PDF's pages as JPG or PNG images",
+      "Turn Word, Excel and PowerPoint files into PDFs with your own Microsoft Office",
       "HEIC and HEIF input with an optional download",
       "The original file is never moved, overwritten or deleted",
       "Converts on your PC, with no telemetry",
@@ -76,7 +79,7 @@
       { "@type": "Question", "name": "Windows warned me about the installer. Is it safe?",
         "acceptedAnswer": { "@type": "Answer", "text": "Morphwheel is open source and its installer isn't code-signed yet, so Windows SmartScreen may warn the first time you open it. Each release lists checksums to verify the download. A PC with Smart App Control or a company policy that blocks unsigned apps won't run it until it is signed." } },
       { "@type": "Question", "name": "Does it convert PDF, Word or Excel files?",
-        "acceptedAnswer": { "@type": "Answer", "text": "Not yet. Today Morphwheel converts images, and can save an image as a PDF. Converting documents (PDF, Word, Excel) is planned." } },
+        "acceptedAnswer": { "@type": "Answer", "text": "Yes. Morphwheel combines images and PDFs into one PDF, saves a PDF's pages as JPG or PNG, and turns Word, Excel and PowerPoint files into PDFs. The Office files need Microsoft Office on your PC: Morphwheel lets your own Office lay them out, hidden, from a private copy with macros off. Turning a PDF back into a Word document isn't offered." } },
       { "@type": "Question", "name": "Can I change how the wheel looks?",
         "acceptedAnswer": { "@type": "Answer", "text": "Yes. The wheel comes in three sizes and follows a light or dark theme. The key is always Shift." } },
       { "@type": "Question", "name": "Can I add more formats?",
@@ -183,7 +186,7 @@
       <ol class="captions" aria-hidden="true">
         <li class="c1">Drag an image in File Explorer</li>
         <li class="c2">Press Shift and the wheel opens under the cursor</li>
-        <li class="c3">Drop it on a format</li>
+        <li class="c3">Drop it on a slice</li>
         <li class="c4">The copy lands next to the original, which stays untouched</li>
       </ol>
     </section>
@@ -199,18 +202,18 @@
       </div>
       <div>
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
-        <h3>Private by design</h3>
-        <p>Your files never leave your PC. No uploads, no account, no telemetry.</p>
+        <h3>Nothing leaves your PC</h3>
+        <p>Conversions run on your PC. There's no account, and Morphwheel sends no usage data.</p>
       </div>
       <div>
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
         <h3>One-click undo</h3>
-        <p>Changed your mind? Undo in the notification sends the new file to the Recycle Bin.</p>
+        <p>Undo, in the notification, sends the new file to the Recycle Bin.</p>
       </div>
       <div>
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5Z"/><path d="m3 13 9 5 9-5"/></svg>
-        <h3>Whole selections</h3>
-        <p>Drop many files at once. Formats that can't take them are dimmed, and a line under
+        <h3>Many files at once</h3>
+        <p>Drag a whole selection. Slices that can't take it are grayed out, and a line under
           the wheel says why.</p>
       </div>
       <div>
@@ -220,7 +223,7 @@
       </div>
       <div>
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path class="solid" d="M12 3.5a8.5 8.5 0 0 1 0 17Z"/></svg>
-        <h3>At home in Windows</h3>
+        <h3>Looks like Windows</h3>
         <p>Follows your light or dark theme, accent color, High Contrast and animation settings.</p>
       </div>
     </section>
@@ -229,13 +232,16 @@
       <h2 id="formats-title" class="sr-only">Formats</h2>
       <p><span>From</span> JPG · PNG · WebP · AVIF · BMP · TIFF · GIF (still) · HEIC</p>
       <p><span>To</span> JPG · PNG · WebP · AVIF · PDF · ICO</p>
+      <p><span>PDF</span> combine images and PDFs into one, save a PDF's pages as JPG or PNG</p>
+      <p><span>Office</span> Word, Excel and PowerPoint to PDF, with Microsoft Office installed</p>
       <p><span>Compress</span> a smaller copy, at most 2048 px on its longest side, kept only if it's smaller</p>
     </section>
 
     <section class="next wrap" aria-labelledby="next-title">
-      <h2 id="next-title">Images today. Documents next.</h2>
-      <p>Morphwheel converts images now. PDF, Word and Excel conversions are planned, with
-        the same gesture: drag, Shift, drop.</p>
+      <h2 id="next-title">Documents too.</h2>
+      <p>Drop images and PDFs on Combine, put them in order, and get one PDF. Drop a PDF on JPG
+        or PNG for its pages. Drop a Word, Excel or PowerPoint file on PDF, and your own Office
+        lays it out. Same gesture: drag, Shift, drop.</p>
     </section>
 
     <section id="install" class="install wrap">
@@ -253,7 +259,7 @@
         </li>
         <li>
           <h3>Convert</h3>
-          <p>Start dragging an image in File Explorer, press Shift, and drop it on a format.
+          <p>Start dragging a file in File Explorer, press Shift, and drop it on a slice.
             Morphwheel waits in the tray, next to the clock.</p>
         </li>
       </ol>
@@ -297,8 +303,8 @@
       </details>
       <details>
         <summary>Does it convert PDF, Word or Excel files?</summary>
-        <p>Not yet. Today Morphwheel converts images, and can save an image as a PDF. Converting
-          documents (PDF, Word, Excel) is planned.</p>
+        <p>Yes. Morphwheel combines images and PDFs into one PDF, saves a PDF's pages as JPG or PNG, and turns Word, Excel and PowerPoint files into PDFs. The Office files need Microsoft Office on your PC:
+          Morphwheel lets your own Office lay them out, hidden, from a private copy with macros off. Turning a PDF back into a Word document isn't offered.</p>
       </details>
       <details>
         <summary>Can I change how the wheel looks?</summary>

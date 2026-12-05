@@ -24,7 +24,8 @@ The rules (RD-63 DC-2, DC-11, DC-13; RD-65; the spike's §3 and S19's spike), in
    killed keeps nothing. No other persistent option is written.
 6. **The private copy is opened read-only** with a made-up password, so a protected file fails
    at once instead of showing a dialog (``PasswordProtectedError``); not added to recent files
-   where the application lets us say so. Office exports the PDF into the private folder.
+   where the application lets us say so; Word opens it as a hidden document, which keeps it out
+   of Word's "Reading Locations" too. Office exports the PDF into the private folder.
 7. **While Office works**, progress is reported every ``HEARTBEAT_S`` for up to
    ``HEARTBEAT_MAX_S``, so a long export isn't stopped by the silent-task limit, and a hung one
    still is.
@@ -32,7 +33,8 @@ The rules (RD-63 DC-2, DC-11, DC-13; RD-65; the spike's §3 and S19's spike), in
    holds a document (the user opened one while it ran, and Word and PowerPoint put it in ours),
    it is handed back: the options set back, macros back to the user's own setting, alerts on,
    the job released so the process outlives the worker. Otherwise Office quits (Word without
-   saving its template) and is ended by its handle if it hasn't gone after ``QUIT_WAIT_S``. Excel
+   saving its template) and is ended by its handle if it hasn't gone after ``QUIT_WAIT_S``; for
+   Excel that wait runs off the worker's thread, so the PDF is reported at once. Excel
    never takes the user's files into ours, and a document of ours that didn't close is no sign
    of the user's: both end the instance.
 
@@ -45,6 +47,7 @@ from __future__ import annotations
 import logging
 import sys
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -123,12 +126,15 @@ class Host(Protocol):
     """What a conversion needs from the machine; the tests give a fake one."""
 
     def create(self, prog_id: str) -> Any: ...
+    @property
+    def missing(self) -> Any: ...  # COM's "argument not given": Office uses its own default
     def process_ids(self, image: str) -> set[int]: ...
     def window_pid(self, class_name: str, title: str) -> int: ...
     def hwnd_pid(self, hwnd: int) -> int: ...
     def open_process(self, pid: int) -> ProcessLike: ...
     def new_job(self) -> JobLike: ...
     def mutex(self, name: str) -> MutexLike: ...
+    def later(self, work: Callable[[], None], name: str) -> None: ...  # off the worker's thread
 
 
 class WindowsHost:
@@ -142,6 +148,12 @@ class WindowsHost:
         if self._client is None:
             self._client = _import_comtypes(self._cache_dir)
         return self._client.CreateObject(prog_id, dynamic=True)
+
+    @property
+    def missing(self) -> Any:
+        from comtypes.automation import VARIANT
+
+        return VARIANT.missing
 
     def process_ids(self, image: str) -> set[int]:
         from morphwheel.builtin.office import _win32
@@ -173,6 +185,9 @@ class WindowsHost:
         from morphwheel.builtin.office import _win32
 
         return _win32.NamedMutex(name)
+
+    def later(self, work: Callable[[], None], name: str) -> None:
+        threading.Thread(target=work, name=name, daemon=True).start()
 
 
 def _import_comtypes(cache_dir: Path) -> ModuleType:
@@ -346,13 +361,19 @@ class _Instance:
     # ----------------------------------------------------------------- the file
     def export(self, copy: Path, pdf: Path) -> None:
         com, engine = self.com, self.app.engine
+        started = time.monotonic()
         try:
             if engine is Engine.WORD:
                 # FileName, ConfirmConversions, ReadOnly, AddToRecentFiles, PasswordDocument,
-                # PasswordTemplate, Revert
+                # PasswordTemplate, Revert, WritePasswordDocument, WritePasswordTemplate, Format,
+                # Encoding, Visible. A document opened hidden leaves no "Reading Locations"
+                # entry in Word's registry key; a visible one, even in a hidden Word, does
+                # (proven 2026-12-05); the PDF has the same size and pages.
+                m = self.host.missing
                 self.opened = com.Documents.Open(
-                    str(copy), False, True, False, FAKE_PASSWORD, FAKE_PASSWORD, False
-                )
+                    str(copy), False, True, False, FAKE_PASSWORD, FAKE_PASSWORD, False,
+                    m, m, m, m, False,
+                )  # fmt: skip
             elif engine is Engine.EXCEL:
                 # Filename, UpdateLinks (never), ReadOnly, Format, Password, WriteResPassword
                 # (a made-up one fails a file that has none), IgnoreReadOnlyRecommended, Origin,
@@ -382,6 +403,7 @@ class _Instance:
                 self.opened.SaveCopyAs(str(pdf), POWERPOINT_SAVE_AS_PDF)
         except Exception as e:
             raise ConversionError(f"Office couldn't save it as PDF: {_short(e)}") from None
+        log.info("%s: opened and exported in %.1f s", self.app.prog_id, time.monotonic() - started)
 
     # ----------------------------------------------------------------- the end
     def __exit__(
@@ -474,6 +496,7 @@ class _Instance:
 
     def _quit(self) -> None:
         com = self.com
+        started = time.monotonic()
         try:
             if self.app.engine is Engine.WORD:
                 com.NormalTemplate.Saved = True  # never write Normal.dotm
@@ -482,19 +505,55 @@ class _Instance:
                 com.Quit()
         except Exception as e:
             log.info("%s: Quit failed (%s); it will be ended", self.app.prog_id, _short(e))
-        self.com = None
+        com = self.com = None  # the last references go here, and their release can block too
+        took = time.monotonic() - started
+        if took >= 1.0:  # Excel's Quit and release have blocked for 7.7 s and 8.8 s (2026-12-05)
+            log.info("%s: Quit took %.1f s", self.app.prog_id, took)
 
     def _stop_process(self) -> None:
-        """Wait for our Office to go; end it if it doesn't. A handed-back one is left alone."""
+        """Wait for our Office to go; end it if it doesn't. A handed-back one is left alone.
+
+        Excel's wait happens off the worker's thread, so the PDF is reported at once: after Quit
+        it leaves in about 2 s or stays until it is ended (half of 8 runs, 2026-12-05), and it
+        holds nothing of the user's (it never takes their files into ours). The handles go with
+        it; the job still ends it if the worker goes first. Word and PowerPoint are waited for
+        here: PowerPoint's next task checks that none is running, and Word may be handed back.
+        """
         if self.process is None or self.com is not None:
             return
-        if not self.process.wait(QUIT_WAIT_S):
-            log.info("%s didn't quit: ending process %d", self.app.prog_id, self.process.pid)
-            self.process.terminate()
-            self.process.wait(END_WAIT_S)
-        if self.job is not None:
-            self.job.close()
-            self.job = None
+        process, job, prog_id = self.process, self.job, self.app.prog_id
+        self.process = self.job = None
+
+        def finish() -> None:
+            _wait_and_end(prog_id, process, job)
+
+        if self.app.engine is Engine.EXCEL:
+            try:
+                self.host.later(finish, f"{prog_id} exit")
+                return
+            except Exception as e:  # no thread to be had: wait here instead
+                log.info("%s: waiting here (%s)", prog_id, _short(e))
+        finish()
+
+
+def _wait_and_end(prog_id: str, process: ProcessLike, job: JobLike | None) -> None:
+    """Wait for a quitting Office, end it after ``QUIT_WAIT_S``, then let go of its handles."""
+    started = time.monotonic()
+    try:
+        if process.wait(QUIT_WAIT_S):
+            log.debug("%s left %.1f s after Quit", prog_id, time.monotonic() - started)
+        else:
+            log.info("%s didn't quit: ending process %d", prog_id, process.pid)
+            process.terminate()
+            process.wait(END_WAIT_S)
+    except Exception as e:
+        log.error("%s: waiting for it to quit failed: %s", prog_id, _short(e))
+    finally:
+        try:
+            if job is not None:
+                job.close()  # kill on close: whatever is left of it goes now
+        finally:
+            process.close()
 
 
 def _short(e: BaseException) -> str:

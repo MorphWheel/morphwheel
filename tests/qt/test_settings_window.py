@@ -208,16 +208,17 @@ def test_the_bars_say_what_happened(
     qtbot.addWidget(window)
     window.open_and_raise()
     assert window.info_bar.isVisible()
-    assert window.info_bar.text().startswith("Some settings fell back to their defaults:")
+    assert window.info_bar.text().startswith("These settings couldn't be read and were reset:")
     assert "trigger_key:" in window.info_bar.text()
 
     with refused_saves():
         problems.update(wheel_size="S")
-    assert window.info_bar.text().startswith("⚠ Couldn't save the settings: ")
+    assert window.info_bar.text().startswith("⚠ Couldn't save your settings (")
     assert "The process cannot access the file" in window.info_bar.text()
     assert window.wheel_size.checkedId() == 0  # the change stays in force (RD-15)
     problems.update(wheel_size="L")  # the next save works: the error is gone…
-    assert window.info_bar.text().startswith("Some settings fell back")  # …the problems remain
+    # …the problems remain
+    assert window.info_bar.text().startswith("These settings couldn't be read")
     window.hide()
 
 
@@ -335,7 +336,7 @@ def test_the_plugins_page_shows_the_registry_the_app_pushes(window: SettingsWind
     assert window.plugin_rows() == (("heic_pro", False), ("sample", False))  # a new order: rebuilt
     assert window.broken_list.isVisibleTo(window)
     assert window.broken_list.item(0).text() == (
-        "⚠ old: The manifest is invalid\nplugin.api: 0.0 is not compatible"
+        "⚠ old: plugin.toml has an error\nplugin.api: 0.0 is not compatible"
     )
     assert (
         window.broken_list.item(0).flags() & Qt.ItemFlag.ItemIsSelectable
@@ -353,10 +354,10 @@ def test_the_arc_note_counts_the_overflow(window: SettingsWindow) -> None:
     discovery = Discovery((builtin_manifest(), many), (), Path("C:/plugins"))  # type: ignore[arg-type]
     window.set_plugins(build_registry(discovery, PluginPrefs(enabled=("many",))))
     # Seven of the plugin's and ICO (bundled, in the menu since DC-6) compete for six places.
-    assert window.arc_note.text() == "2 enabled formats left out of the wheel's More menu."
+    assert window.arc_note.text() == "Left out of the wheel's More menu: 2 formats"
     discovery = Discovery((builtin_manifest(), many, SAMPLE), (), Path("C:/plugins"))  # type: ignore[arg-type]
     window.set_plugins(build_registry(discovery, PluginPrefs(enabled=("many", "sample"))))
-    assert window.arc_note.text() == "4 enabled formats left out of the wheel's More menu."
+    assert window.arc_note.text() == "Left out of the wheel's More menu: 4 formats"
 
 
 def test_checking_a_row_asks_and_unchecking_writes(

@@ -18,7 +18,7 @@ def test_every_ui_string_is_one_lupdate_reads() -> None:
     assert found.problems == []
     extracted = translations.extract()
     assert ("Tray", "Quit", False) in extracted  # lupdate ran on the real package
-    assert ("Tray", "%n problem(s) — click for details", True) in extracted
+    assert ("Tray", "%n problem(s). Click for details.", True) in extracted
     assert found.messages == extracted
 
 

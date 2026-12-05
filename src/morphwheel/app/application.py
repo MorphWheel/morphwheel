@@ -48,6 +48,7 @@ from PySide6.QtWidgets import QApplication
 
 from morphwheel import __version__, i18n
 from morphwheel.app import collector, selfcheck
+from morphwheel.app.close_filter import CloseFilter
 from morphwheel.app.controller import Controller
 from morphwheel.app.updates import Updater
 from morphwheel.core.catalog import Catalog, Engine, Target, TargetKind
@@ -420,6 +421,10 @@ class Application:
             self._instance.settings_requested.connect(self.show_settings)
         self.window.engine_missing.connect(self._offer_heic)
         self.window.close_requested.connect(self._on_close_requested)  # RD-47
+        # The same request when it reaches Settings, Combine or Help instead: Windows sends it
+        # only to the visible windows when there are any.
+        self.close_filter = CloseFilter()
+        self.close_filter.requested.connect(self._on_close_requested)
         self.consent = HeicConsent()
         self.consent.confirmed.connect(self._install_heic)
         self.trust = PluginTrustPrompt()  # phase-3 §6.5: before a plugin is enabled
@@ -491,6 +496,7 @@ class Application:
         self.pool.start()  # warm the workers while the user is still reaching for a file
         self.controller.start()
         self.tray.show()
+        self.qapp.installNativeEventFilter(self.close_filter)
         self.updater.start()  # the first daily check, a little after the start
         if self._instance is not None:
             self._instance.listen()  # later starts knock here to open the settings
@@ -498,6 +504,7 @@ class Application:
         self._schedule_paused_note()
 
     def stop(self) -> None:
+        self.qapp.removeNativeEventFilter(self.close_filter)
         self.updater.stop()  # a check in flight finishes quietly
         self._install_timer.stop()
         if self._instance is not None:

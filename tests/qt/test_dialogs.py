@@ -124,14 +124,14 @@ def test_the_trust_prompt_names_the_plugin_and_defaults_to_cancel(qtbot: QtBot) 
     box = prompt.box
     assert box is not None
     qtbot.addWidget(box)
-    assert box.text() == "Enable plugin?"
+    assert box.text() == "Turn on this plugin?"
     info = box.informativeText()
     assert info.startswith("HEIC Pro 1.2\n")
     assert str(folder) in info
-    assert "Python code with your user permissions" in info
+    assert "Python code and run with your permissions" in info
     assert box.windowModality() == Qt.WindowModality.NonModal
     by_text = {b.text(): b for b in box.buttons()}
-    assert set(by_text) == {"Cancel", "Enable"}
+    assert set(by_text) == {"Cancel", "Turn on"}
     assert box.defaultButton() is by_text["Cancel"]  # Return never enables a plugin unread
     assert box.escapeButton() is by_text["Cancel"]
     by_text["Cancel"].click()
@@ -143,7 +143,7 @@ def test_the_trust_prompt_names_the_plugin_and_defaults_to_cancel(qtbot: QtBot) 
     prompt.ask("other", "Other", "0.1", folder.with_name("other"))  # replaces the first
     assert prompt.plugin_id == "other"
     assert "Other 0.1" in box.informativeText()
-    by_text["Enable"].click()
+    by_text["Turn on"].click()
     assert confirmed == ["other"]  # the plugin the prompt was about when answered
     assert prompt.plugin_id is None
 

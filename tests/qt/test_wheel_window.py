@@ -769,7 +769,7 @@ def test_the_caption_says_what_a_drop_does_or_why_it_cant(window: WheelWindow) -
     assert window.content().hub.top == "Compress"
     move(window, m, center(window))
     assert window.content().caption == "Drop here to cancel"
-    assert window._caption_text(HubInfo(HubKind.GAVE_UP)) == "Can't read this drag"
+    assert window._caption_text(HubInfo(HubKind.GAVE_UP)) == "Can't read these files"
     assert window._caption_text(HubInfo(HubKind.WAITING)) == ""
     window.hide_wheel()
     window.show_at((0, 0), T0 + 1)

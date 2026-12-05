@@ -321,7 +321,7 @@ def test_every_label_is_plain_text(qtbot: QtBot) -> None:
 
 
 def test_an_offer_is_not_drawn_as_a_success() -> None:
-    """The HEIC offer used the INFO kind, whose glyph is the ✓ of "Already compact" (seen
+    """The HEIC offer used the INFO kind, whose glyph is the ✓ of "Already small" (seen
     2026-11-29): an offer to install something read as "done"."""
     from morphwheel.ui.toasts.model import heic_offer_toast
 
@@ -424,7 +424,18 @@ def test_the_countdown_is_a_ring_on_the_close_button(qtbot: QtBot) -> None:
     assert not sticky.counting_down
 
 
-def test_the_pointer_over_the_toast_stops_the_countdown(qtbot: QtBot) -> None:
+def pointer_outside(monkeypatch: pytest.MonkeyPatch, toast: ToastWidget) -> None:
+    """Puts the pointer outside the toast, as a real Leave finds it (a Leave with the pointer
+    still inside is ignored)."""
+    from morphwheel.ui.toasts import widget as toast_widget
+
+    outside = toast.frameGeometry().bottomRight() + QPoint(50, 50)
+    monkeypatch.setattr(toast_widget.QCursor, "pos", staticmethod(lambda: outside))
+
+
+def test_the_pointer_over_the_toast_stops_the_countdown(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from PySide6.QtCore import QEvent, QPointF
     from PySide6.QtGui import QEnterEvent
 
@@ -441,6 +452,7 @@ def test_the_pointer_over_the_toast_stops_the_countdown(qtbot: QtBot) -> None:
     assert toast.close_button.fraction == held  # the ring stands still
     toast.start_countdown()  # a relayout must not restart it under the pointer
     assert not toast.counting_down
+    pointer_outside(monkeypatch, toast)
     QApplication.sendEvent(toast, QEvent(QEvent.Type.Leave))
     assert toast.counting_down
     short = make(ToastModel(ToastKind.INFO, "t", "b", 20))
@@ -449,6 +461,35 @@ def test_the_pointer_over_the_toast_stops_the_countdown(qtbot: QtBot) -> None:
     short.start_countdown()
     QApplication.sendEvent(short, QEnterEvent(point, point, point))
     assert short._remaining_ms == MIN_PAUSE_MS  # never less than a second after a hover
+
+
+def test_a_leave_while_the_pointer_is_still_inside_keeps_the_pause(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Undo swaps the buttons under a resting pointer, and Qt then sends a Leave although the
+    pointer never left (seen on Windows, 2026-12-05): the countdown must stay stopped."""
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QEnterEvent
+
+    from morphwheel.ui.toasts import widget as toast_widget
+
+    toast = make(RESULT)
+    qtbot.addWidget(toast)
+    toast.appear()
+    toast.start_countdown()
+    point = QPointF(5, 5)
+    QApplication.sendEvent(toast, QEnterEvent(point, point, point))
+    inside = toast.frameGeometry().center()
+    monkeypatch.setattr(toast_widget.QCursor, "pos", staticmethod(lambda: inside))
+    toast.buttons[1].click()  # Undo: the question, under the same pointer
+    QApplication.sendEvent(toast, QEvent(QEvent.Type.Leave))
+    assert not toast.counting_down
+    toast.confirm_buttons[1].click()  # Keep it: the result again, still under the pointer
+    QApplication.sendEvent(toast, QEvent(QEvent.Type.Leave))
+    assert not toast.counting_down
+    pointer_outside(monkeypatch, toast)
+    QApplication.sendEvent(toast, QEvent(QEvent.Type.Leave))
+    assert toast.counting_down  # really gone: the time runs again
 
 
 def test_undo_asks_inside_the_toast_before_anything_happens(qtbot: QtBot) -> None:
@@ -551,7 +592,7 @@ def test_it_sinks_while_it_fades_out(qtbot: QtBot) -> None:
 
 @pytest.mark.parametrize("motion", [True, False])
 def test_the_countdown_ring_moves_every_frame_whatever_the_animations_setting(
-    qtbot: QtBot, motion: bool
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, motion: bool
 ) -> None:
     """RD-64: the ring is a clock. With animations off it used to jump once a second."""
     from PySide6.QtCore import QEvent
@@ -561,6 +602,7 @@ def test_the_countdown_ring_moves_every_frame_whatever_the_animations_setting(
     toast.appear()
     toast.start_countdown()
     qtbot.wait(50)  # the test screen's pointer sits where the toast opens: that is a hover
+    pointer_outside(monkeypatch, toast)
     QApplication.sendEvent(toast, QEvent(QEvent.Type.Leave))
     assert toast.counting_down
     seen: set[float] = set()

@@ -85,10 +85,10 @@ by hand at the end of every sprint, and it grows as features land. Results go in
 | C56 | The installer's three pages and the S12 fixes (RD-59) | Build the installer with S12 and run it on a PC without Morphwheel; then on one that has it. In the app: open the HEIC consent, Tab to **Install**, press Enter; cause a failed conversion (a renamed text file as `.png`); open Settings at 150 % scaling on a 1366 by 768 screen; pause and resume from the tray | Setup opens on one page titled `Install Morphwheel` with the coral mark in its header and one check box (*start with Windows*); its button reads **Install**; no licence, folder or ready page; the finish page shows the coral panel, `Morphwheel is installed`, how to use it, and the Launch check box. An upgrade keeps the previous start-with-Windows choice. Enter on the focused **Install** starts the download. The failure toast's badge is `!`, its text ends with what to do, and the ✕ is easy to hit. Settings fits the screen and scrolls. The tray item reads **Pause Morphwheel**, then **Resume Morphwheel** | S12 |
 | C57 | The redesigned toasts (RD-60) | On a build with S15, in Light and in Dark, with Settings → Appearance → Animations *On* (over RDP) and then *Off*: convert one file. The toast rises and fades in; the ring around ✕ empties in 6 s; rest the pointer on the toast and move it away. Click **Undo**, wait 10 s; click **Undo** again, then **Keep it**; click **Undo** again, then **Move to Recycle Bin**. Convert 12 files and watch the working toast. Convert a broken image and open **Details**. Show three toasts and close the lowest. Repeat the single conversion in one High Contrast theme. | The primary button is a coral pill with dark text; badges are sharp at 100 % and 150 %; the ring stops under the pointer and goes on after; the question appears inside the same toast, the focus stays in Explorer, nothing is recycled until **Move to Recycle Bin**, and an unanswered question returns to the result; the leaving toast sinks and fades and the others glide down; the working ring turns (a still arc with Animations *Off*, where everything is instant but the ring still empties smoothly, RD-64); Details lists the whole path and a technical line; High Contrast shows outlines and no coral | | |
 | C40 | The Plugins page and the trust prompt (S6) | Copy `examples/sample_plugin` into `%APPDATA%\Morphwheel\plugins\sample_plugin\`, open Settings → Plugins, click Refresh list. Tick the row: press Return, then Esc. Tick again, click Enable. Shift-drag a PNG. Copy a second plugin, Refresh list, drag one row above the other with the mouse; then Alt+Down on the current row. Untick a row. Click Open plugins folder. Put a folder with no `plugin.toml` in, and a junction to another folder (`mklink /J`), Refresh list. With a Hebrew catalog in effect (C39), open the page | The row appears unchecked after Refresh list. The prompt names the plugin and its folder; Return does nothing (Cancel is the default), Esc closes it and the row stays unchecked; after Enable the row is checked, `settings.toml` holds `enabled`, and the target is in the More arc at the next drag. After the mouse drag the arc order follows at the next drag and `settings.toml` holds `order`; Alt+Down moves the row and writes once. Unticking shows no prompt and the target leaves the arc. Explorer opens the plugins folder. The folder without a manifest and the junction are listed under the broken folders with their reasons; neither is enableable. The page mirrors: check boxes and buttons on the right, rows in Hebrew, Latin names kept as runs | S6 |
-| C58 | The wheel for images and for PDFs (S18, RD-70) | On a build with S18: Shift-drag one PNG and look at the wheel; open More. Drop it on **PDF**. Shift-drag one PDF of several pages; drop it on **JPG**. Shift-drag a PDF of one page; drop it on **PNG**. Shift-drag a PDF with a PNG together | Images: JPG, PNG, WebP, AVIF, Compress, PDF and Combine (dimmed for one file: it needs two); ICO is the first item in More. The PDF appears beside the image and opens with one page. A PDF shows JPG, PNG and Combine only, with the caption "Save the pages as JPG"; several pages give a new folder beside the PDF and the toast "N pages saved as JPG · In the new folder …"; one page gives one image beside it. The mixed drag offers Combine only. Undo on the folder's toast moves the folder to the Recycle Bin, and Restore there brings it back whole | S18 |
+| C58 | The wheel for images and for PDFs (S18, RD-70) | On a build with S18: Shift-drag one PNG and look at the wheel; open More. Drop it on **PDF**. Shift-drag one PDF of several pages; drop it on **JPG**. Shift-drag a PDF of one page; drop it on **PNG**. Shift-drag a PDF with a PNG together | Images: JPG, PNG, WebP, AVIF, Compress, PDF and Combine (dimmed for one file: it needs two); ICO is the first item in More. The PDF appears beside the image and opens with one page. A PDF shows JPG, PNG and Combine only, with the caption "Save the pages as JPG"; several pages give a new folder beside the PDF and the toast "N pages saved as JPG · In the new folder …"; one page gives one image beside it. The mixed drag offers Combine and PDF (the images become PDFs, the PDFs are skipped, RD-67c). Undo on the folder's toast moves the folder to the Recycle Bin, and Restore there brings it back whole | S18 |
 | C59 | The Combine window after a real drop (S18, DC-9) | Select `scan10.png`, `scan2.png` and a PDF of three pages; Shift-drag them and drop on **Combine**. Watch where the window opens and whether it has the focus. Reorder with the mouse, with **Move up** and **Move down**, and with Alt+Up and Alt+Down. Tab to **Cancel** and press Enter. Drop again, press Esc. Drop again, close with the ✕. Drop again and press Enter on the list. Drop a fourth time and, with the window open, drop two other files on Combine. Repeat one drop in Dark, in a High Contrast theme, and at 150 % | Nothing appears while the drag is alive; the window opens after the wheel is gone, in front of Explorer and with the keyboard focus in the list (**if it opens behind Explorer or without focus, note it**: Windows may refuse the foreground to a window opened after a drop). Rows are in name order (`scan2` before `scan10`), each with its first page; the PDF's row says "3 pages". Cancel, Esc and ✕ make no file and show no toast. Enter on the list makes one PDF beside the first file, named after it with "(combined)", pages in the order shown; the toast says "Combined into one PDF" with the file count. The second drop replaces the rows of the first. No tooltip anywhere | S18 |
 | C60 | The page resolution and the limits (S18, RD-70) | Settings → the PDF section: set the page resolution to 300 dpi, then convert a PDF's pages to PNG and read an image's size and its dpi in Properties → Details. Set 50, then type 5000. Convert a 60-megapixel photo to AVIF and to WebP, and combine about 300 phone photos | The images are twice as wide as at 150 dpi and declare 300 dpi; the field keeps 50 to 600. The large conversions either finish or fail with a toast and leave no file and an unchanged original; the app and later conversions keep working (**note any that failed**: the worker's memory ceiling is 4 GB, and photos up to 108 megapixels passed under it, see `docs/sprints/S18.md`) | S18 |
-| C61 | Word, Excel and PowerPoint to PDF with Office (S19, RD-71) | On a build with S19 and Office closed: Settings → Formats, read the Office row. Shift-drag a real `.docx`, then an `.xlsx`, then a `.pptx` of your own (throwaway copies) and drop each on **PDF**. Then select three `.docx` together and drop them on **PDF**. Open Task Manager during and after | The row reads "Found: Word, Excel and PowerPoint". Each PDF appears beside its file with the document's layout, in a few seconds; the original is unchanged. No Office window appears at any time, and no `WINWORD.EXE`, `EXCEL.EXE` or `POWERPNT.EXE` remains a few seconds after the toast. None of the files appears in Office's recent files (File → Open → Recent) | S19 |
+| C61 | Word, Excel and PowerPoint to PDF with Office (S19, RD-71) | On a build with S19 and Office closed: Settings → Formats, read the Office row. Shift-drag a real `.docx`, then an `.xlsx`, then a `.pptx` of your own (throwaway copies) and drop each on **PDF**. Then select three `.docx` together and drop them on **PDF**. Open Task Manager during and after | The row reads "Found" (with only some of the apps it lists them: "Found: Word, PowerPoint"). Each PDF appears beside its file with the document's layout, in a few seconds; the original is unchanged. No Office window appears at any time, and no `WINWORD.EXE`, `EXCEL.EXE` or `POWERPNT.EXE` remains a few seconds after the toast. None of the files appears in Office's recent files (File → Open → Recent) | S19 |
 | C62 | Without Office (S19) | On a PC (or VM) without Microsoft Office: Settings → Formats; Shift-drag a `.docx` | The row reads "Not found". The wheel's PDF slice is dimmed and its caption says it needs Microsoft Office; dropping on it does nothing | S19 |
 | C63 | Your own PowerPoint stays yours (S19) | Open PowerPoint with a presentation of your own and leave it open. Shift-drag a `.pptx` and drop it on **PDF**. Close PowerPoint and drop it again | The first drop makes no file; the toast says "PowerPoint is open. Close it, then try again" and your PowerPoint is untouched. The second drop makes the PDF | S19 |
 | C64 | A document you open while a conversion runs (S19, the hand-back) | Drop a large `.docx` (many pages) on **PDF** and, while it converts, double-click another `.docx` of yours in Explorer. Type in it. Wait for the toast, then close Word yourself | Your document opens in a normal Word window, usable, with your macros and alerts as usual; it stays open after Morphwheel's PDF is made, and closing it works as always (it asks to save). **Note if Word closed by itself or showed nothing** | S19 |
@@ -213,6 +213,90 @@ padding starts a rubber-band selection, not a drag, so no DragEnter ever arrives
 | A3 | Defender scan of the frozen build (`MpCmdRun -Scan -ScanType 3`) | S0 |
 | A4 | `morphwheel.exe --worker-check` on the frozen build: every worker reports `morphwheel-worker.exe` and `qt_loaded=False` (A5a), and `wheel icons: OK` (RD-36) | S3 |
 | A5 | `pytest -m integration`: real worker processes, crash and timeout, the tampering plugin, a deny-ACE folder | S3 |
+
+**2026-12-05, the installed 0.4.0 trial build (`MORPHWHEEL_EXE`), RDP, trigger Shift.**
+A local build of the working tree (S16 to S20), installed silently over 0.3.0 (exit 0; Windows
+lists 0.4.0). `--worker-check` on the installed copy passes, Office conversion included. One full
+run, every row passed, every row's files unchanged (sha256).
+
+| Row | Result | Evidence |
+|---|---|---|
+| C18 | ✅ synthetic | Esc with Shift held: `hide: left_halo` |
+| C13 | ✅ synthetic | `DropRequest: 1 file(s) -> compress, handled 0.3 ms after the drop`; `success`; DragEnter 13 ms after `wheel shown` |
+| C14 | ✅ synthetic | five wheels: shown 1.8–15.8 ms after Shift; DragEnters 12–14 ms after `wheel shown`; drops handled in 0.3–0.8 ms |
+| C15, C16, C17 | ✅ synthetic | |
+| C19, C20 | ✅ synthetic | |
+| C23 | ✅ synthetic | `mw-test-a.jpg`, 694 bytes, 3 ms |
+
+Still by hand on this build: C57 to C64.
+
+**2026-12-05, the macro canary (spike doc §5), Office 365 on this PC.** `canary.docm` and
+`canary.xlsm` were made in Word's and Excel's own editors: an open-event macro that writes
+`%TEMP%\mw-canary.txt`. `test_a_macro_never_runs` with `MORPHWHEEL_CANARY_DIR` set: **both pass**.
+The control (plain automation, macros on) ran each macro and wrote the marker. Morphwheel's
+conversion of the same copy left no marker. The whole Office suite then passed with real Office (12 of 12),
+and no `WINWORD.EXE`, `EXCEL.EXE` or `POWERPNT.EXE` was left. Two things seen on the way:
+
+- The control's Excel stayed running after `Quit` once it had run the macro. The control now runs
+  in a kill-on-close job, as `make_pptx` already did.
+- An empty workbook fails with "We didn't find anything to print", which Morphwheel reports as a
+  general conversion failure. The canary now has text in A1.
+
+Rows C57 to C61, C63 and C64 still need real Explorer drags by Yuval. C62 needs a PC without
+Office: not run.
+
+**2026-12-05, C57 to C64 on the installed 0.4.0 trial build, with a stand-in drag source.**
+File Explorer itself wasn't the source. A small test window listed throwaway files and dragged them
+as files. It offered Copy, Move and Link like Explorer, and later Copy only. The installed app ran
+with `--any-source --debug`. The gesture was sent with SendInput: press, Shift, release on a
+slice. Everything after the drag source is the real app. So these rows don't prove Explorer as the
+source, and C13 to C20 still cover that.
+
+| Row | Result | Evidence |
+|---|---|---|
+| Copy, never Move | ✅ | The source offered Move as its default with Shift held. Every drop on the wheel ended as `CopyAction` |
+| C57 | ✅ partly | Undo asks inside the notification ("Move photo.jpg to the Recycle Bin? The original stays where it is."). Unanswered, it goes back to the result. Keep it keeps the file. Move to Recycle Bin recycles it ("Moved to Recycle Bin"). The ring stops while the pointer rests on the notification. 12 files to WebP: "12 files converted to WebP" with Undo all. The broken PNG: "The file couldn't be read. It may be damaged. Check that it opens.", and Details has the full path, the error message and the log line. Light and Dark, Animations Off and On, all look right. **Not run:** High Contrast, 150 %, three notifications at once. The working notification was too quick to see |
+| C58 | ✅ | The image wheel: JPG, PNG outlined, WebP, AVIF, Compress, PDF, Combine grayed out, More. PNG to PDF works. The PDF wheel: JPG, PNG, Combine, PDF outlined. Three pages to JPG: a new folder, "3 pages saved as JPG · In a new folder: three-pages". One page to PNG: one image next to it. The mixed drag offers Combine and PDF, as RD-67c says (the row said Combine only, from the discovery's table; corrected) |
+| C59 | ✅ | It opens after the wheel is gone, in front and with the focus. Name order (`scan2` before `scan10`), first-page pictures, "3 pages". Move up and Move down work, and Alt+Up and Alt+Down work from the list. Cancel and Esc make nothing. Enter makes `scan2 (combined).pdf`, "Combined into one PDF · 3 files", 5 pages in the order shown. **Not run:** ✕, the second drop while the window is open, Dark, High Contrast, 150 % |
+| C60 | ✅ partly | At 300 dpi a page is 3542 × 4584 px and declares 300 dpi (1771 × 2292 at 150). The field keeps 50 to 600: 5000 can't be typed past "500", and 5 goes back. **Not run:** the 60-megapixel photo and the 300-photo Combine |
+| C61 | ✅ | `.docx`, `.xlsx` and `.pptx` each to PDF, and three `.docx` at once (at most two Words). No Office window at any time, and none left after. Morphwheel left nothing in Office's recent files. Settings reads "Found", as S19 built it (the row said "Found: Word, Excel and PowerPoint"; corrected). **The `.xlsx` took 62 s** (the `.docx` about 4 s, the `.pptx` 3.5 s). Excel started in 0.7 s; the rest went on opening, exporting or ending Excel (nothing was logged in between, so which one isn't known). Not reproduced: in eight later runs from source the open and export took 0.3 to 0.4 s each. Those runs showed two other waits of about 10 s each (below) |
+| C62 | not run | Needs a PC without Office |
+| C63 | ✅ | With PowerPoint open on another presentation: no file, and "PowerPoint is open. Close it, then try again. Morphwheel won't use PowerPoint while you're working in it." That PowerPoint was left alone. After closing it, the drop made the PDF |
+| C64 | ✅ | `yours.docx` was opened during the conversion. The log says "a document of the user's opened in our instance; handing it back". The PDF was made (8.3 s), and the document stayed open in a normal, usable Word window. Closing it asked to save, as usual, and no Word was left |
+
+Other things seen:
+
+- With the pointer still on the notification after **Keep it**, the notification closed by itself
+  within about 7 s. **Fixed 2026-12-05:** swapping the buttons under a resting pointer hides the
+  one it was on, and Qt then sends the notification a Leave although the pointer never left. A
+  Leave now counts only when the pointer is really outside. Proven on screen with the real
+  pointer (the pause held through Undo and Keep it) and by a new test.
+- Word keeps a **Reading Locations** entry (`HKCU\…\Word\Reading Locations`) for every document
+  it opens, ours included: 15 of the 43 there are Morphwheel's work folders. Each holds only a
+  random folder and `document.docx`, never the file's name. Nothing reached Word's, Excel's or
+  PowerPoint's recent-file lists. **Fixed 2026-12-05 (RD-72b):** Word now opens the copy as a
+  hidden document, which leaves no entry; the whole Office suite and C64's hand-back pass again
+  with real Office. The entries already there are left alone.
+- With Settings open, the first close request from Windows (`taskkill`) only closed Settings, and
+  the app kept running. A second request quit it. **Cause, proven with a probe window:**
+  `taskkill` without `/F` sends its close only to the process's visible windows when it has any,
+  and to its hidden ones otherwise. The wheel (hidden) gets it only when nothing is open. The
+  installer isn't affected: Restart Manager uses the end-session messages, which quit cleanly
+  (RD-47). The Combine window and Help would behave the same. **Fixed 2026-12-05 (RD-72a):** on
+  the source build, ✕ and Alt+F4 close Settings and the app stays; one `taskkill` with Settings
+  open quits it ("Morphwheel stopped"), and so does one with no window open. On the rebuilt,
+  installed 0.4.0: the taskbar thumbnail's ✕ and Task View's ✕ close Settings and the app stays;
+  one `taskkill` with Settings open quits it. Not tried: the thumbnail's right-click *Close
+  window* and Task Manager's *End task*.
+- Excel, from source, eight runs on `budget.xlsx`: starting Excel within seconds of the last
+  Excel took 11 s (0.6 s after a pause), and Excel sometimes stayed after `Quit`, so it was
+  ended after the 10 s wait (`QUIT_WAIT_S`). Totals 11 to 22 s. Neither wait is in the export.
+  **Changed 2026-12-05 (RD-72c):** Excel's exit is now waited for off the worker's thread, so
+  the PDF is reported at once. Left as Office's: the 11 s start right after another Excel, and a
+  release of Excel's last COM reference that once blocked for 8.8 s.
+- Settings' left navigation was drawn blank on the Conversion page, once, in the Light theme.
+- Over Remote Desktop, the pointer echoes from the path of a long drag can pull the wheel
+  past its halo or back to the hub. The test opened the wheel near the press point to avoid it.
 
 **2026-12-01, the installed 0.3.0 trial build (`MORPHWHEEL_EXE`), RDP, trigger Shift.**
 A local build of the working tree (S9 to S13), installed silently over 0.2.0 (the saved

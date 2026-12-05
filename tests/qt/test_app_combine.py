@@ -246,7 +246,7 @@ def test_the_page_resolution_setting_reaches_the_pages_and_the_toast_names_the_f
         assert im.size == (200, 300)  # 72 dpi: one pixel a point; the default would give 417
     (toast,) = app.toasts.visible
     assert toast.model.title == "2 pages saved as PNG"
-    assert toast.model.body == f"In the new folder {made.name}"
+    assert toast.model.body == f"In a new folder: {made.name}"
     assert [a.label for a in toast.model.actions] == ["Show in folder", "Undo"]
 
 

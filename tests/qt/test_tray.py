@@ -104,7 +104,7 @@ def test_tooltips_and_precedence(qtbot: QtBot) -> None:
     tray.add_alert("a")
     tray.add_alert("b")
     assert tray.state is TrayState.ALERT  # an alert must be seen
-    assert tray.tooltip == "2 problems — click for details"
+    assert tray.tooltip == "2 problems. Click for details."
     tray.clear_alerts()
     tray.clear_working()
     assert tray.state is TrayState.PAUSED

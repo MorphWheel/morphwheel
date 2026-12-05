@@ -75,8 +75,8 @@ def test_batch_success_with_a_skip_and_a_fallback(tmp_path: Path) -> None:
     model = toast_for(JobResult("j", JPEG, results))
     assert model.title == "2 files converted to JPG"
     assert model.body.splitlines() == [
-        "1 skipped — already JPG",
-        "Saved to Downloads\\Morphwheel: the original's folder is read-only",
+        "1 skipped (already JPG)",
+        "Saved to Downloads\\Morphwheel, because the original's folder is read-only",
     ]
     assert [a.label for a in model.actions] == ["Show in folder", "Undo all"]
     assert model.actions[0].payload == tmp_path / "a.jpg"  # the first output
@@ -101,14 +101,14 @@ def test_compress_outcomes(tmp_path: Path) -> None:
         )
     )
     assert mixed.kind is ToastKind.SUCCESS
-    assert mixed.title == "3 files compressed · 1 already compact"  # RD-2
+    assert mixed.title == "3 files compressed · 1 already small"  # RD-2
     assert [a.label for a in mixed.actions] == ["Show in folder", "Undo all"]
     compact = toast_for(
         JobResult("j", COMPRESS, (failed(0, tmp_path / "d.jpg", ErrorCode.NOT_SMALLER),))
     )
     assert compact.kind is ToastKind.INFO
-    assert compact.title == "Already compact"
-    assert compact.body == "d.jpg — no smaller file was made"
+    assert compact.title == "Already small"
+    assert compact.body == "d.jpg couldn't be made smaller"
     assert compact.actions == ()  # nothing was made, nothing to undo (phase-3 §5)
 
 
@@ -127,7 +127,7 @@ def test_partial_failed_and_nothing(tmp_path: Path) -> None:
     )
     assert partial.kind is ToastKind.WARNING
     assert partial.title == "3 of 4 converted"
-    reason = "The file couldn't be read. It may be damaged: check that it opens."
+    reason = "The file couldn't be read. It may be damaged. Check that it opens."
     assert partial.body == f"scan.tiff — {reason}"
     assert partial.duration_ms == ERROR_MS
     assert kinds(partial) == [ActionKind.DETAILS, ActionKind.SHOW_IN_FOLDER]
@@ -136,17 +136,20 @@ def test_partial_failed_and_nothing(tmp_path: Path) -> None:
     details = str(partial.actions[0].payload).splitlines()
     assert details[0] == "Converting to JPG"
     assert f"{tmp_path / 'scan.tiff'} — {reason}" in details
-    assert "    Technical detail: unreadable" in details
+    assert "    Error message: unreadable" in details
     assert "3 new files were made:" in details
     assert str(tmp_path / "a.jpg") in details
-    assert details[-2:] == ["No original was changed.", "The log has more: Settings, About, Logs."]
+    assert details[-2:] == [
+        "No original was changed.",
+        "The log has more. Open it from Settings > About > Logs.",
+    ]
     assert partial.actions[1].payload == tmp_path / "a.jpg"
     one = toast_for(
         JobResult("j", JPEG, (failed(0, tmp_path / "photo.heic", ErrorCode.ENGINE_MISSING),))
     )
     assert one.kind is ToastKind.ERROR
     assert one.title == "Couldn't convert photo.heic"
-    assert one.body == "HEIC support isn't installed. Install it in Settings, under Conversion."
+    assert one.body == "HEIC support isn't installed. Install it in Settings > Conversion."
     assert kinds(one) == [ActionKind.DETAILS]
     many = toast_for(
         JobResult(
@@ -186,8 +189,8 @@ def test_source_changed_is_critical_and_sticky(tmp_path: Path) -> None:
     assert model.title == "The original changed during conversion"
     assert model.body.splitlines() == [
         "photo.png changed while it was being converted.",
-        "Nothing was written. A file that is still being saved or synced does this: "
-        "try again in a moment.",
+        "Nothing was saved. If the file is still downloading or syncing, wait a moment and "
+        "try again.",
     ]
     assert kinds(model) == [ActionKind.DETAILS, ActionKind.SHOW_IN_FOLDER]
     assert model.actions[1].payload == tmp_path / "photo.png"  # the changed source
@@ -223,7 +226,7 @@ def test_working_and_undo_models(tmp_path: Path) -> None:
     assert not_done.kind is ToastKind.WARNING
     assert not_done.title == "Partly undone"  # one file did go
     assert not_done.body.splitlines() == [
-        "b.jpg changed after the conversion, so it was kept.",
+        "b.jpg was edited after it was made, so it wasn't moved to the Recycle Bin.",
         "c.jpg is no longer there.",
         "d.jpg is on a drive without a Recycle Bin, so it was kept.",
         "1 file moved to Recycle Bin",
@@ -410,7 +413,7 @@ def test_actions_reach_the_manager_signals_once(qtbot: QtBot, tmp_path: Path) ->
     with qtbot.waitSignal(manager.details_clicked, timeout=1000) as details:
         error.buttons[0].click()
     assert f"{tmp_path / 'x.png'} — " in details.args[0]
-    assert "Technical detail: timeout" in details.args[0]
+    assert "Error message: timeout" in details.args[0]
     manager.dismiss_all()
 
 
@@ -584,7 +587,7 @@ def test_a_folder_of_pages_counts_the_pages_and_names_the_folder(tmp_path: Path)
     result = JobResult("j", pages, (TaskResult("j", 0, src, TaskStatus.OK, output=made),))  # type: ignore[arg-type]
     model = toast_for(result)
     assert model.title == "12 pages saved as JPG"
-    assert model.body == "In the new folder report (pages)"
+    assert model.body == "In a new folder: report (pages)"
     assert [a.label for a in model.actions] == ["Show in folder", "Undo"]
     assert model.actions[0].payload == folder
     confirm = model.actions[1].confirm

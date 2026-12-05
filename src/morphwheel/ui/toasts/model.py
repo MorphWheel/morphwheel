@@ -50,7 +50,7 @@ BODY_LINES = 3  # the body names at most this many files; Details has them all
 class ToastKind(StrEnum):
     WORKING = "working"
     SUCCESS = "success"
-    INFO = "info"  # an expected non-result: "Already compact", "Nothing to convert"
+    INFO = "info"  # an expected non-result: "Already small", "Nothing to convert"
     WARNING = "warning"  # a partial batch, "Not undone"
     ERROR = "error"
     CRITICAL = "critical"  # the source changed: persistent (phase-3 §5)
@@ -186,7 +186,7 @@ def _details_text(result: JobResult) -> str:
         code = r.error.value if r.error is not None else ""
         note = " · ".join(part for part in (code, (r.detail or "").strip()) if part)
         if note:
-            lines.append("    " + translate("Toast", "Technical detail: %1").replace("%1", note))
+            lines.append("    " + translate("Toast", "Error message: %1").replace("%1", note))
     if result.outputs:
         lines.append("")
         lines.append(translate("Toast", "%n new file(s) were made:", None, len(result.outputs)))
@@ -203,7 +203,7 @@ def _details_text(result: JobResult) -> str:
         lines.extend(str(_blamed(r)) for r in changed)
     lines.append("")
     lines.append(translate("Toast", "No original was changed."))
-    lines.append(translate("Toast", "The log has more: Settings, About, Logs."))
+    lines.append(translate("Toast", "The log has more. Open it from Settings > About > Logs."))
     return "\n".join(lines)
 
 
@@ -228,8 +228,8 @@ def toast_for(result: JobResult) -> ToastModel:
         names = ", ".join(r.source.name for r in result.already_compact[:BODY_LINES])
         return ToastModel(
             ToastKind.INFO,
-            translate("Toast", "Already compact"),
-            translate("Toast", "%1 — no smaller file was made").replace("%1", names),
+            translate("Toast", "Already small"),
+            translate("Toast", "%1 couldn't be made smaller").replace("%1", names),
         )
     return _success(result)
 
@@ -247,7 +247,7 @@ def _success(result: JobResult) -> ToastModel:
         title = translate("Toast", "%n page(s) saved as %1", None, len(out.members)).replace(
             "%1", result.target.label
         )
-        body = translate("Toast", "In the new folder %1").replace("%1", out.path.name)
+        body = translate("Toast", "In a new folder: %1").replace("%1", out.path.name)
     elif len(outputs) == 1 and not result.skipped_count and not result.already_compact:
         out = outputs[0]
         title = (
@@ -262,7 +262,7 @@ def _success(result: JobResult) -> ToastModel:
             title = translate("Toast", "%n file(s) compressed", None, len(outputs))
             if result.already_compact:
                 title += " · " + translate(
-                    "Toast", "%n already compact", None, len(result.already_compact)
+                    "Toast", "%n already small", None, len(result.already_compact)
                 )
         else:
             title = translate("Toast", "%n file(s) converted to %1", None, len(outputs)).replace(
@@ -271,13 +271,13 @@ def _success(result: JobResult) -> ToastModel:
         body = ""
         if result.skipped_count:
             body = translate(
-                "Toast", "%n skipped — already %1", None, result.skipped_count
+                "Toast", "%n skipped (already %1)", None, result.skipped_count
             ).replace("%1", result.target.label)
     if any(r.used_fallback for r in result.results):
         folder = next(r.output.path.parent for r in result.results if r.used_fallback and r.output)
-        note = translate("Toast", "Saved to %1: the original's folder is read-only").replace(
-            "%1", _short_folder(folder)
-        )
+        note = translate(
+            "Toast", "Saved to %1, because the original's folder is read-only"
+        ).replace("%1", _short_folder(folder))
         body = f"{body}\n{note}" if body else note
     return ToastModel(ToastKind.SUCCESS, title, body, actions=_output_actions(result))
 
@@ -317,8 +317,8 @@ def _source_changed(result: JobResult) -> ToastModel:
     body = translate("Toast", "%1 changed while it was being converted.").replace("%1", names)
     body += "\n" + translate(
         "Toast",
-        "Nothing was written. A file that is still being saved or synced does this: "
-        "try again in a moment.",
+        "Nothing was saved. If the file is still downloading or syncing, wait a moment and "
+        "try again.",
     )
     actions = (details_action(_details_text(result)), show_in_folder(_blamed(changed[0])))
     return ToastModel(
@@ -345,13 +345,13 @@ def _failure_lines(failed: tuple[TaskResult, ...]) -> str:
 def reason_text(code: ErrorCode | None) -> str:
     texts = {
         ErrorCode.UNREADABLE: translate(
-            "Toast", "The file couldn't be read. It may be damaged: check that it opens."
+            "Toast", "The file couldn't be read. It may be damaged. Check that it opens."
         ),
         ErrorCode.UNSUPPORTED_ANIMATED: translate(
             "Toast", "Animated images aren't supported. Only still images can be converted."
         ),
         ErrorCode.ENGINE_MISSING: translate(
-            "Toast", "HEIC support isn't installed. Install it in Settings, under Conversion."
+            "Toast", "HEIC support isn't installed. Install it in Settings > Conversion."
         ),
         ErrorCode.PASSWORD_PROTECTED: translate(
             "Toast", "The file is protected with a password. Remove the password, then try again."
@@ -366,14 +366,14 @@ def reason_text(code: ErrorCode | None) -> str:
         ),
         ErrorCode.APP_IN_USE: translate(
             "Toast",
-            "PowerPoint is open. Close it, then try again: Morphwheel doesn't share it with "
-            "your work.",
+            "PowerPoint is open. Close it, then try again. Morphwheel won't use PowerPoint while "
+            "you're working in it.",
         ),
         ErrorCode.APP_UNAVAILABLE: translate(
             "Toast", "Microsoft Office couldn't be started. Check that it opens, then try again."
         ),
         ErrorCode.NOT_SMALLER: translate(
-            "Toast", "It's already as small as it gets, so no new file was made."
+            "Toast", "It's already as small as Compress can make it. No new file was made."
         ),
         ErrorCode.WRITE_FAILED: translate(
             "Toast",
@@ -390,7 +390,7 @@ def reason_text(code: ErrorCode | None) -> str:
             "Toast", "The converter stopped unexpectedly. Try again."
         ),
         ErrorCode.PLUGIN_ERROR: translate(
-            "Toast", "The converter reported an error. Details has its message."
+            "Toast", "The conversion failed. Click Details to see why."
         ),
         ErrorCode.SOURCE_CHANGED: translate(
             "Toast",
@@ -432,9 +432,9 @@ def undo_toast(outcome: UndoOutcome) -> ToastModel:
     lines = []
     if changed:
         lines.append(
-            translate("Toast", "%1 changed after the conversion, so it was kept.").replace(
-                "%1", ", ".join(changed[:BODY_LINES])
-            )
+            translate(
+                "Toast", "%1 was edited after it was made, so it wasn't moved to the Recycle Bin."
+            ).replace("%1", ", ".join(changed[:BODY_LINES]))
         )
     if missing:
         lines.append(
@@ -503,7 +503,7 @@ def update_available_toast(version: str, page_url: str) -> ToastModel:
     return ToastModel(
         ToastKind.HINT,
         translate("Toast", "Morphwheel %1 is available").replace("%1", version),
-        translate("Toast", "Update now: Morphwheel installs it and starts again by itself."),
+        translate("Toast", "Click Update to install it. Morphwheel restarts on its own."),
         ERROR_MS,
         actions,
     )
@@ -578,7 +578,13 @@ def heic_installed_toast() -> ToastModel:
 
 
 def heic_removed_toast(leftover: bool) -> ToastModel:
-    body = translate("Toast", "The files still in use go at the next start.") if leftover else ""
+    body = (
+        translate(
+            "Toast", "Some files were in use. They'll be removed the next time Morphwheel starts."
+        )
+        if leftover
+        else ""
+    )
     return ToastModel(ToastKind.INFO, translate("Toast", "HEIC support removed"), body)
 
 

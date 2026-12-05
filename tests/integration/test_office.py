@@ -417,21 +417,31 @@ def test_a_macro_never_runs(name: str, engine: Engine, tmp_path: Path) -> None:
     control = textwrap.dedent(
         """
         import sys, comtypes, comtypes.client
+        from morphwheel.builtin.office import _win32
+        before = _win32.process_ids(sys.argv[4])
         comtypes.CoInitialize()
         app = comtypes.client.CreateObject(sys.argv[1], dynamic=True)
+        (pid,) = _win32.process_ids(sys.argv[4]) - before
+        process, job = _win32.Process(pid), _win32.Job()
+        job.assign(process)
         try:
             app.AutomationSecurity = 1  # macros on, as Office's own default under automation
             doc = getattr(app, sys.argv[2]).Open(sys.argv[3])
             doc.Close(False)
+            doc = None
         finally:
             app.Quit()
+            app = None
+            process.wait(10)
+            job.close()  # ends it if it stayed: an Excel that ran a macro can (seen here)
+            process.close()
         """
     )
     marker.unlink(missing_ok=True)
     before = _win32.process_ids(APPS[engine].image)
     app = APPS[engine]
     subprocess.run(
-        [sys.executable, "-c", control, app.prog_id, app.documents, str(copy)],
+        [sys.executable, "-c", control, app.prog_id, app.documents, str(copy), app.image],
         check=True,
         timeout=120,
     )

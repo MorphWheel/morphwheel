@@ -384,7 +384,7 @@ class TrayIcon(QObject):
 
     def _tooltip_for(self, state: TrayState) -> str:
         if state is TrayState.ALERT:
-            return translate("Tray", "%n problem(s) — click for details", None, len(self._alerts))
+            return translate("Tray", "%n problem(s). Click for details.", None, len(self._alerts))
         if state is TrayState.WORKING:
             done, total = self._working or (0, 0)
             return (

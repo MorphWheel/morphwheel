@@ -166,7 +166,7 @@ def step_texts(key: str) -> tuple[str, str, str]:
     return (
         translate("Help", "Start dragging an image, a PDF or an Office file in File Explorer."),
         translate("Help", "Press %1. The wheel opens at the pointer.").replace("%1", key),
-        translate("Help", "Drop it on a slice. A new file appears beside it."),
+        translate("Help", "Drop it on a slice. A new file appears next to it."),
     )
 
 
@@ -213,7 +213,7 @@ class HelpWindow(QWidget):
         self.safe = QLabel(
             translate(
                 "Help",
-                "Your original file is never changed. Drop on the centre, or press Esc, to cancel.",
+                "Your original file is never changed. Drop on the center, or press Esc, to cancel.",
             )
         )
         self.safe.setWordWrap(True)
@@ -232,7 +232,7 @@ class HelpWindow(QWidget):
             translate(
                 "Help",
                 "Word, Excel and PowerPoint files are saved as PDF by your own Microsoft Office. "
-                "Without it, their PDF slice is greyed out.",
+                "Without it, their PDF slice is grayed out.",
             )
         )
         self.office.setWordWrap(True)

@@ -40,6 +40,7 @@ import logging
 import multiprocessing
 import os
 import sys
+import threading
 import time
 import traceback
 from collections.abc import Callable, Mapping
@@ -428,8 +429,16 @@ def qt_loaded() -> bool:
 
 def worker_loop(conn: object) -> None:
     """The process body. ``conn`` is the child end of a duplex ``multiprocessing.Pipe``."""
-    send: Send = conn.send  # type: ignore[attr-defined]
+    raw_send: Send = conn.send  # type: ignore[attr-defined]
     recv: Callable[[], object] = conn.recv  # type: ignore[attr-defined]
+    sending = threading.Lock()
+
+    def send(message: ToPool) -> None:
+        # One message at a time: a converter's own thread may log (Office's exit is waited for
+        # off this thread, RD-72), and two writes at once would corrupt the pipe.
+        with sending:
+            raw_send(message)
+
     handler = _PipeHandler(send)
     root = logging.getLogger()
     root.handlers[:] = [handler]  # never a file handler in a worker (logs.py)

@@ -432,15 +432,15 @@ class PluginTrustPrompt(QObject):
     def ask(self, plugin_id: str, name: str, version: str, directory: Path) -> None:
         if self.box is None:
             self.box, self.enable_button = consent_box(
-                translate("Dialogs", "Enable plugin?"),
-                translate("Dialogs", "Enable"),
+                translate("Dialogs", "Turn on this plugin?"),
+                translate("Dialogs", "Turn on"),
                 self._on_clicked,
             )
         self._plugin_id = plugin_id
         warning = translate(
             "Dialogs",
-            "Plugins run Python code with your user permissions. Only enable plugins from "
-            "sources you trust.",
+            "Plugins are Python code and run with your permissions. Only turn on plugins you "
+            "trust.",
         )
         self.box.setInformativeText(f"{name} {version}\n{directory}\n\n{warning}")
         bring_to_front(self.box)
